@@ -2947,7 +2947,11 @@ def digest_item(cfg, s, slugs, since=None, week=False, rank=None):
     icon = TOPIC_ICON[topic(s)]
     num = f"<b>{rank}.</b> " if rank else ""
     sc = s.get("ai_score")
-    badge = f" <code>{sc}</code>" if sc is not None else ""
+    if sc is not None:
+        dot = "🔴" if sc >= 80 else "🟠" if sc >= 60 else "🟡" if sc >= 40 else "⚪"
+        badge = f"{dot} <b>{sc}/100</b> · "
+    else:
+        badge = ""
     tags = []
     if since and parse_iso(s["first"]) > since:
         tags.append("🆕")
@@ -2968,7 +2972,7 @@ def digest_item(cfg, s, slugs, since=None, week=False, rank=None):
     sub = " · ".join(x for x in [date, meta, srcs, more_note(s)] if x)
     arrow = f' <a href="{esc(link)}">↗</a>' if link else ""
     why = f"\n      {esc(cut(s['why'], 110))}" if s.get("why") and sc is not None and sc >= 50 else ""
-    return (f"{num}{icon} <b>{esc(head)}</b>{badge}" + (" " + " ".join(tags) if tags else "")
+    return (f"{num}{badge}{icon} <b>{esc(head)}</b>" + (" " + " ".join(tags) if tags else "")
             + f"\n      <i>{esc(sub)}</i>{arrow}" + why)
 
 
@@ -3062,7 +3066,7 @@ def format_digest(cfg, state, http, t):
 
     blocks = [f"🛰 <b>FairGambling radar</b> · {lt:%a} {lt.day} {lt:%b, %H:%M}" + (f"\n\n📝 <b>Summary</b>\n{esc(summary)}" if summary else "")]
     if recent:
-        blocks.append(f"━━━━━━━━━━━━━━━━━━\n🔥 <b>LAST 48 HOURS</b>\n<i>New stories, ranked. The number after each headline is its relevance score (0-100).</i>\n\n"
+        blocks.append(f"━━━━━━━━━━━━━━━━━━\n🔥 <b>LAST 48 HOURS</b>\n<i>New stories, ranked by relevance to FairGambling: 🔴 80+ write it · 🟠 60+ strong · 🟡 40+ worth a look</i>\n\n"
                       + "\n\n".join(digest_item(cfg, s, slugs, since, rank=i) for i, s in enumerate(recent[:n48], 1)))
     else:
         blocks.append("━━━━━━━━━━━━━━━━━━\n🔥 <b>LAST 48 HOURS</b>\nNothing that clears the bar.")
