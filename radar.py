@@ -923,7 +923,10 @@ def check_news(cfg, state, http, t, budget=None):
     big_core = [j for j in big if eds_all[j[0]].get("country") in core]
     big_rest = [j for j in big if eds_all[j[0]].get("country") not in core]
     jobs = big_rest + news_jobs(ncfg, cfg.get("wallet_brands", []))
-    batch = rotate(jobs, state.setdefault("cursors", {}), "news", ncfg.get("queries_per_run", 40))
+    cursors = state.setdefault("cursors", {})
+    start = cursors.get("news", 0) % len(jobs) if jobs else 0
+    rot = rotate(jobs, cursors, "news", ncfg.get("queries_per_run", 40))
+    batch = rot
     # big names in the core editions and any fixed priority searches run every time, ahead of the rotation
     us = next((i for i, ed in enumerate(eds_all) if ed.get("country") == "US"), 0)
     batch = big_core + [(us, q, "brand") for q in ncfg.get("priority", [])] + batch
@@ -947,8 +950,21 @@ def check_news(cfg, state, http, t, budget=None):
             log(f"news {ed['lang']}: {ex}")
             return job, []
 
+    done = set()
+
+    def run_mark(job):
+        out = run(job)
+        if not stop.is_set() and (not budget or budget.ok(0)):
+            done.add(id(job))
+        return out
+
     with ThreadPoolExecutor(ncfg.get("threads", 4)) as ex:
-        results = list(ex.map(run, batch))
+        results = list(ex.map(run_mark, batch))
+    # searches skipped by a rate limit or the time budget are not lost: the rotation restarts at the first one
+    skipped = next((i for i, j in enumerate(rot) if id(j) not in done), None)
+    if skipped is not None and jobs:
+        cursors["news"] = (start + skipped) % len(jobs)
+    print(f"news searches: {len(done)} of {len(batch)} done, rotation {len(jobs)}")
     alerts = []
     learned = state.setdefault("learned_outlets", {})
     for (e, q, kind), items in results:
@@ -2701,7 +2717,7 @@ def _system(text):
 
 def ai_call_tool(http, key, acfg, system, user, tool, max_tokens=None):
     body = {"model": acfg.get("model", "claude-haiku-5-5"), "max_tokens": max_tokens or acfg.get("max_tokens", 8000),
-            "system": _system(system), "messages": [{"role": "user", "content": user}],
+            "temperature": 0, "system": _system(system), "messages": [{"role": "user", "content": user}],
             "tools": [tool], "tool_choice": {"type": "tool", "name": tool["name"]}}
     r = http.post("https://api.anthropic.com/v1/messages", json=body, timeout=90,
                   headers={"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"})
@@ -3160,7 +3176,8 @@ Use the anchors literally: when a story is the same kind of event as an anchor, 
 Anchors (score like these): hack drains $5.3M casino bankroll 95; Czech police charge 15 over Betfin 92; Turkey detains people for promoting Polymarket and other prediction markets 90; soldier convicted over Polymarket bets on the Maduro raid 88; Stake says Limbo paid below advertised RTP 88; Swedish prosecutor opens Rainbet case 85; authorities scrutinise Rainbet over billions in deposits and a hidden owner 80; Utah sues Stake.us 80; Australia moves to block Duel 76; BC.Game pays $1.9M after biased shuffle 75; Polymarket sues Utah 70; Gamdom AC Milan deal 65; Kalshi funding round 55; local illegal betting ring busted with no online or crypto brand 40; forum users say BC.Game won't release their funds 25; local slot machine raid 25; unknown casino site offline 15; general crypto hack statistics 10.
 - If the item has no clear link to gambling, casinos, betting or prediction markets (a general bitcoin theft case, a crypto market story), score it below 20.
 - If two candidates are the same story (same event, different outlets or days), give the less informative one "same_as" with the id of the better one.
-- "why": at most 12 words, plain English, no em dashes.
+- Items marked [SCORED n: keep] were scored in an earlier digest. Do not change them; they are listed so new items stay consistent with them and so you can mark a new item as same_as one of them. A new item about the same kind of event as a scored one gets a score within 3 points of it.
+- "why": at most 12 words, plain English, no em dashes. Say why the story matters to a reader. Never mention anchors, scores or this scoring.
 
 Recent FairGambling headlines:
 {fg_recent}"""
@@ -3180,11 +3197,14 @@ def ai_rerank(cfg, http, state, cands, slugs):
     if not key or not cands or acfg.get("enabled", True) is False:
         return
     fg_recent = "\n".join("- " + x for x in (state.get("fg_index", {}).get("recent") or [])[:40]) or "- (none loaded)"
+    if all(s.get("dscore") is not None for s in cands):
+        return  # nothing new to score
     rows = []
     for i, s in enumerate(cands, 1):
         head, meta, _ = disp(s, 200)
         flag = " [ALREADY ON FAIRGAMBLING]" if slugs and on_fg(s, slugs) else ""
-        rows.append(f"{i}. ({when_str(cfg, s['first'])}; {meta or s['check']}){flag} {head}")
+        fixed = f" [SCORED {s['dscore']}: keep]" if s.get("dscore") is not None else ""
+        rows.append(f"{i}. ({when_str(cfg, s['first'])}; {meta or s['check']}){flag}{fixed} {head}")
     try:
         got = ai_call_tool(http, key, acfg, RERANK_SYSTEM.format(fg_recent=fg_recent),
                            "Candidates:\n" + "\n".join(rows), RERANK_TOOL, max_tokens=2500)
@@ -3194,7 +3214,8 @@ def ai_rerank(cfg, http, state, cands, slugs):
     for d in got.get("items", []):
         try:
             s = cands[int(d["id"]) - 1]
-            sc = max(0, min(100, int(d["score"])))
+            fixed = s.get("dscore") is not None
+            sc = s["dscore"] if fixed else max(0, min(100, int(d["score"])))
             head = disp(s, 300)[0]
             if COMPLAINT_RE.search(head) and not BIG_COMPLAINT_RE.search(head):
                 sc = min(sc, 30)  # player accusations are not news on their own
@@ -3205,8 +3226,12 @@ def ai_rerank(cfg, http, state, cands, slugs):
                 same = None
             if same and same != int(d["id"]) and 0 < same <= len(cands):
                 s["ddup"] = id(cands[same - 1])
-            if d.get("why"):
-                s["dwhy"] = cut(re.sub(r"\s*[—–]\s*", ", ", str(d["why"])), 110)
+            if d.get("why") and not fixed:
+                why = str(d["why"])
+                if not re.search(r"anchor|score|\b\d{2}\b", why, re.I):
+                    s["dwhy"] = cut(re.sub(r"\s*[—–]\s*", ", ", why), 110)
+            if not fixed:
+                s["dfix"], s["dfixwhy"], s["dfix_fg"] = sc, s.get("dwhy"), bool(slugs and on_fg(s, slugs))
         except (KeyError, ValueError, IndexError, TypeError):
             continue
 
@@ -3244,6 +3269,9 @@ def format_digest(cfg, state, http, t):
     for s in pr + pw:
         for f in ("dscore", "dwhy", "ddup"):
             s.pop(f, None)
+        fg_now = bool(slugs and on_fg(s, slugs))
+        if s.get("dfix") is not None and s.get("dfix_fg") == fg_now:
+            s["dscore"], s["dwhy"] = s["dfix"], s.get("dfixwhy")  # a story keeps its first score in every digest
     ai_rerank(cfg, http, state, pr + pw, slugs)
     shown = lambda s: s["dscore"] if s.get("dscore") is not None else (s.get("ai_score") if s.get("ai_score") is not None else 0)
     if any(s.get("dscore") is not None for s in pr + pw):
