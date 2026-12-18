@@ -908,6 +908,9 @@ def check_news(cfg, state, http, t, budget=None):
     first_run = not seen
     jobs = news_jobs(ncfg, cfg.get("wallet_brands", []))
     batch = rotate(jobs, state.setdefault("cursors", {}), "news", ncfg.get("queries_per_run", 40))
+    # priority searches run every time (English, US edition), ahead of the rotation
+    us = next((i for i, ed in enumerate(ncfg.get("editions", [])) if ed.get("country") == "US"), 0)
+    batch = [(us, q, "brand") for q in ncfg.get("priority", [])] + batch
     eds = ncfg.get("editions", [])
     exclude = [x.lower() for x in ncfg.get("exclude_sources", [])]
     hot = re.compile("|".join(re.escape(b.lower()) for b in ncfg.get("brands", []) + ncfg.get("hot_words", [])), re.I)
@@ -3061,7 +3064,8 @@ How to score:
 - Accusations from players or forum threads (a casino "refusing to release funds", "won't pay", "scam") are not news by themselves: 15 to 30, unless the item shows over $1M, a casino-wide freeze, or a regulator, court or police involved.
 - Judge by what happened, not by how dramatic the headline is.
 
-Anchors (score like these): hack drains $5.3M casino bankroll 95; Czech police charge 15 over Betfin 92; Turkey detains people for promoting Polymarket and other prediction markets 90; Stake says Limbo paid below advertised RTP 88; Swedish prosecutor opens Rainbet case 85; authorities scrutinise Rainbet over billions in deposits and a hidden owner 80; Utah sues Stake.us 80; Australia moves to block Duel 76; BC.Game pays $1.9M after biased shuffle 75; Polymarket sues Utah 70; Gamdom AC Milan deal 65; Kalshi funding round 55; local illegal betting ring busted with no online or crypto brand 40; forum users say BC.Game won't release their funds 25; local slot machine raid 25; unknown casino site offline 15; general crypto hack statistics 10.
+Use the anchors literally: when a story is the same kind of event as an anchor, give it that anchor's score, within 3 points either way.
+Anchors (score like these): hack drains $5.3M casino bankroll 95; Czech police charge 15 over Betfin 92; Turkey detains people for promoting Polymarket and other prediction markets 90; soldier convicted over Polymarket bets on the Maduro raid 88; Stake says Limbo paid below advertised RTP 88; Swedish prosecutor opens Rainbet case 85; authorities scrutinise Rainbet over billions in deposits and a hidden owner 80; Utah sues Stake.us 80; Australia moves to block Duel 76; BC.Game pays $1.9M after biased shuffle 75; Polymarket sues Utah 70; Gamdom AC Milan deal 65; Kalshi funding round 55; local illegal betting ring busted with no online or crypto brand 40; forum users say BC.Game won't release their funds 25; local slot machine raid 25; unknown casino site offline 15; general crypto hack statistics 10.
 - If the item has no clear link to gambling, casinos, betting or prediction markets (a general bitcoin theft case, a crypto market story), score it below 20.
 - If two candidates are the same story (same event, different outlets or days), give the less informative one "same_as" with the id of the better one.
 - "why": at most 12 words, plain English, no em dashes.

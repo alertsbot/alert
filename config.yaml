@@ -161,6 +161,11 @@ outlets:
 # "queries": generic local searches without brands (LOW unless a brand or hot word appears).
 news:
   queries_per_run: 120
+  # searched on EVERY run (not in rotation), so a big-name story is caught within one run.
+  # No trouble words: any fresh headline about these names is picked up and the AI decides.
+  priority: ['"Polymarket"', '"Kalshi"', '"Stake.com" OR "Stake casino" OR "Stake.us" OR "Easygo"',
+             '"Roobet" OR "Shuffle.com" OR "Rainbet" OR "Rollbit"', '"BC.Game" OR "Gamdom" OR "Duel.com" OR "Duelbits" OR "MetaWin"',
+             '"crypto casino"', '"prediction market" OR "prediction markets"', '"sweepstakes casino"']
   learn_max: 8000           # outlets learned from Google News sources
   harvest_words: true       # broad local searches that mainly discover new outlets
   threads: 4
@@ -176,7 +181,7 @@ news:
            Clash.gg, Packdraw, Hypedrop, Metaspins, Coins.game, Betify, CoinPoker, Lucky Block casino,
            Polymarket, Kalshi, Curaçao Gaming Authority, crypto casino]
   editions:
-    - {lang: en-US, country: US, words: [police, arrested, raid, charged, hacked, exploit, drained, frozen, banned, lawsuit, sued, fined, withdrawals],
+    - {lang: en-US, country: US, words: [police, arrested, raid, charged, indicted, convicted, guilty, verdict, jury, sentenced, settlement, ruling, hacked, exploit, drained, frozen, banned, lawsuit, sued, fined, withdrawals],
        queries: ["crypto casino hacked", "crypto casino police", "online casino withdrawals frozen", "sweepstakes casino lawsuit",
                  "crypto casino raid", "crypto casino exploit", "casino hot wallet hack", "casino token crash", "gambling influencers charged",
                  "streamers charged gambling", "crypto casino shut down", "casino operator arrested crypto", "Curacao licence revoked casino",
