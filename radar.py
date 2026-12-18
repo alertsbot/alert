@@ -2843,12 +2843,27 @@ def mixers(cfg):
     return [m for m in (cfg.get("chains", {}).get("mixers") or {}).values() if m]
 
 
+def known_site(cfg, text):
+    """A priority casino domain or a watched brand is named: small unknown sites never rank."""
+    tl = text.lower()
+    for d in cfg.get("sites", []) or []:
+        d = norm_domain(d if isinstance(d, str) else d.get("domain", ""))
+        if d and d in tl:
+            return True
+    for b in cfg.get("wallet_brands", []) or []:
+        if len(b) >= 5 and b.lower() not in AMBIGUOUS_BRANDS and re.search(r"(?<![a-z0-9])" + re.escape(b.lower()) + r"(?![a-z0-9])", tl):
+            return True
+    return False
+
+
 def instant_worthy(cfg, s):
     """Breaking news only: worth a phone buzz right now. Everything else waits for the digest."""
     k, txt = s["key"], s["text"]
     dcfg = cfg.get("digest", {}) or {}
-    if k.startswith(("drain:", "adm:", "fan:", "w:", "lic:")):
-        return True  # contract drained, admin change, money fanning out, wallet drained, licence cluster down
+    if k.startswith(("drain:", "adm:", "fan:", "w:")):
+        return True  # contract drained, admin change, money fanning out, wallet drained
+    if k.startswith("lic:"):
+        return known_site(cfg, txt)  # a licence cluster only matters when a known casino is in it
     if k.startswith("out:"):
         # a casino moving money is routine; only stolen, parked or laundered money is news
         return "PARKED" in txt or "SUSPECT WALLET MOVED" in txt or any(m in txt for m in mixers(cfg))
@@ -2873,7 +2888,8 @@ def digest_ok(cfg, s):
     if c in ("chain", "wallet", "message", "freeze", "token"):
         return instant_worthy(cfg, s) or k.startswith(("flow:", "fzl:", "tok:"))
     if c == "sites":
-        return k.startswith("lic:") or s.get("level") == HIGH
+        # only known casinos: unknown sites going down are counted in the footer
+        return (k.startswith("lic:") or s.get("level") == HIGH) and known_site(cfg, s["text"])
     if c == "hacks":
         return GAMBLING_HACK_RE.search(s["text"]) is not None
     floor = (cfg.get("digest", {}) or {}).get("min_score", 40)
@@ -2946,7 +2962,7 @@ def digest_item(cfg, s, slugs, since=None, week=False, rank=None):
     head, meta, link = disp(s, 150)
     icon = TOPIC_ICON[topic(s)]
     num = f"<b>{rank}.</b> " if rank else ""
-    sc = s.get("ai_score")
+    sc = s.get("dscore") if s.get("dscore") is not None else s.get("ai_score")
     if sc is not None:
         dot = "🔴" if sc >= 80 else "🟠" if sc >= 60 else "🟡" if sc >= 40 else "⚪"
         badge = f"{dot} <b>{sc}/100</b> · "
@@ -2971,7 +2987,8 @@ def digest_item(cfg, s, slugs, since=None, week=False, rank=None):
     srcs = f"+{s['sources'] - 1} more source{'s' if s['sources'] > 2 else ''}" if s.get("sources", 1) > 1 and not s.get("also") else ""
     sub = " · ".join(x for x in [date, meta, srcs, more_note(s)] if x)
     arrow = f' <a href="{esc(link)}">↗</a>' if link else ""
-    why = f"\n      {esc(cut(s['why'], 110))}" if s.get("why") and sc is not None and sc >= 50 else ""
+    w = s.get("dwhy") or s.get("why")
+    why = f"\n      {esc(cut(w, 110))}" if w and sc is not None and sc >= 50 else ""
     return (f"{num}{badge}{icon} <b>{esc(head)}</b>" + (" " + " ".join(tags) if tags else "")
             + f"\n      <i>{esc(sub)}</i>{arrow}" + why)
 
@@ -3033,6 +3050,54 @@ def ai_backfill(cfg, http, state, t, limit=160):
         s["urgent"], s["minor"] = it["urgent"], it.get("minor", False)
 
 
+RERANK_SYSTEM = """You are the editor ranking the stories for a FairGambling news digest. FairGambling is a watchdog for crypto casino players that checks operators against on-chain data and documents; it also covers online gambling enforcement and prediction markets (as finance, not casinos).
+
+Rank the candidates against each other and give each a score from 0 to 100. Rules:
+- Every score must be different. Spread them out; do not cluster scores (no row of 80s). The best story of the batch is usually 70 to 95, a weak batch can top out at 50.
+- Big names first: Stake, Stake.us, Roobet, Shuffle, Rainbet, Rollbit, BC.Game, Gamdom, Duel, Duelbits, MetaWin, Yeet, Kick, Polymarket, Kalshi. The same event at an unknown casino is worth 20 to 40 points less.
+- Money lost or stolen, police or prosecutors acting against a crypto casino, its owners or promoters, and regulators banning a big brand rank highest. Local land-based betting busts, everyday player complaints, unknown sites going offline and repeats rank low.
+- A story marked [ALREADY ON FAIRGAMBLING] only scores above 50 if the item shows a real new step since then (new charges, a ruling, a statement, money moving). Repeats and foreign outlets re-reporting it score 20 to 45.
+- Old news re-reported by another outlet is not new. Judge by what happened, not by how dramatic the headline is.
+- "why": at most 12 words, plain English, no em dashes.
+
+Recent FairGambling headlines:
+{fg_recent}"""
+
+RERANK_TOOL = {"name": "rank", "description": "Scores for every candidate.",
+               "input_schema": {"type": "object", "required": ["items"], "properties": {"items": {"type": "array", "items": {
+                   "type": "object", "required": ["id", "score"], "properties": {
+                       "id": {"type": "integer"}, "score": {"type": "integer"}, "why": {"type": "string"}}}}}}}
+
+
+def ai_rerank(cfg, http, state, cands, slugs):
+    """One comparative pass over the digest candidates so scores are spread out and consistent.
+    Sets s['dscore'] (digest score) and s['dwhy']; falls back to the per-item score."""
+    key = os.environ.get("ANTHROPIC_API_KEY")
+    acfg = cfg.get("ai", {}) or {}
+    if not key or not cands or acfg.get("enabled", True) is False:
+        return
+    fg_recent = "\n".join("- " + x for x in (state.get("fg_index", {}).get("recent") or [])[:40]) or "- (none loaded)"
+    rows = []
+    for i, s in enumerate(cands, 1):
+        head, meta, _ = disp(s, 200)
+        flag = " [ALREADY ON FAIRGAMBLING]" if slugs and on_fg(s, slugs) else ""
+        rows.append(f"{i}. ({when_str(cfg, s['first'])}; {meta or s['check']}){flag} {head}")
+    try:
+        got = ai_call_tool(http, key, acfg, RERANK_SYSTEM.format(fg_recent=fg_recent),
+                           "Candidates:\n" + "\n".join(rows), RERANK_TOOL, max_tokens=2500)
+    except Exception as e:
+        log(f"airerank: {type(e).__name__}")
+        return
+    for d in got.get("items", []):
+        try:
+            s = cands[int(d["id"]) - 1]
+            s["dscore"] = max(0, min(100, int(d["score"])))
+            if d.get("why"):
+                s["dwhy"] = cut(re.sub(r"\s*[—–]\s*", ", ", str(d["why"])), 110)
+        except (KeyError, ValueError, IndexError, TypeError):
+            continue
+
+
 def format_digest(cfg, state, http, t):
     dcfg = cfg.get("digest", {}) or {}
     tz = local_tz(cfg)
@@ -3062,6 +3127,17 @@ def format_digest(cfg, state, http, t):
     week = fold_brands(cfg, sorted(week, key=lambda s: (not bumped(s), -score(cfg, s))))
     n48, n7 = dcfg.get("max_recent", 8), dcfg.get("max_week", 5)
     slugs = fg_index(cfg, http, state, t)
+    pool = recent[:n48 + 7] + week[:n7 + 3]
+    for s in pool:
+        s.pop("dscore", None)
+        s.pop("dwhy", None)
+    ai_rerank(cfg, http, state, pool, slugs)
+    dkey = lambda s: -(s["dscore"] if s.get("dscore") is not None else score(cfg, s) - (100 if s.get("urgent") else 0))
+    recent = sorted(recent[:n48 + 7], key=dkey) + recent[n48 + 7:]
+    week = sorted(week[:n7 + 3], key=dkey) + week[n7 + 3:]
+    floor = dcfg.get("min_score", 40)
+    recent = [s for s in recent if s.get("dscore") is None or s["dscore"] >= floor]
+    week = [s for s in week if s.get("dscore") is None or s["dscore"] >= dcfg.get("week_min_score", 60)]
     summary = ai_digest_summary(cfg, http, recent, week)
 
     blocks = [f"🛰 <b>FairGambling radar</b> · {lt:%a} {lt.day} {lt:%b, %H:%M}" + (f"\n\n📝 <b>Summary</b>\n{esc(summary)}" if summary else "")]
@@ -3077,7 +3153,7 @@ def format_digest(cfg, state, http, t):
     # footer: one line of counts for everything routine since the last digest, plus any warnings
     win = [s for s in state.get("stories", []) if parse_iso(s["first"]) > since]
     c = {
-        "small sites down": sum(1 for s in win if s["key"].startswith("site:") and s.get("level") != HIGH),
+        "small sites down": sum(1 for s in win if s["key"].startswith(("site:", "lic:")) and not known_site(cfg, s["text"])),
         "back online": sum(1 for s in win if s["key"].startswith("back:")),
         "routine wallet moves": sum(1 for s in win if s["key"].startswith("out:") and not instant_worthy(cfg, s)),
         "USDT/USDC freezes": sum(1 for s in win if s["key"].startswith(("fz:", "prop:"))),
