@@ -3062,6 +3062,8 @@ How to score:
 - Judge by what happened, not by how dramatic the headline is.
 
 Anchors (score like these): hack drains $5.3M casino bankroll 95; Czech police charge 15 over Betfin 92; Turkey detains people for promoting Polymarket and other prediction markets 90; Stake says Limbo paid below advertised RTP 88; Swedish prosecutor opens Rainbet case 85; authorities scrutinise Rainbet over billions in deposits and a hidden owner 80; Utah sues Stake.us 80; Australia moves to block Duel 76; BC.Game pays $1.9M after biased shuffle 75; Polymarket sues Utah 70; Gamdom AC Milan deal 65; Kalshi funding round 55; local illegal betting ring busted with no online or crypto brand 40; forum users say BC.Game won't release their funds 25; local slot machine raid 25; unknown casino site offline 15; general crypto hack statistics 10.
+- If the item has no clear link to gambling, casinos, betting or prediction markets (a general bitcoin theft case, a crypto market story), score it below 20.
+- If two candidates are the same story (same event, different outlets or days), give the less informative one "same_as" with the id of the better one.
 - "why": at most 12 words, plain English, no em dashes.
 
 Recent FairGambling headlines:
@@ -3070,7 +3072,8 @@ Recent FairGambling headlines:
 RERANK_TOOL = {"name": "rank", "description": "A score for every candidate, each judged on its own.",
                "input_schema": {"type": "object", "required": ["items"], "properties": {"items": {"type": "array", "items": {
                    "type": "object", "required": ["id", "score"], "properties": {
-                       "id": {"type": "integer"}, "score": {"type": "integer"}, "why": {"type": "string"}}}}}}}
+                       "id": {"type": "integer"}, "score": {"type": "integer"}, "why": {"type": "string"},
+                       "same_as": {"type": ["integer", "null"]}}}}}}}
 
 
 def ai_rerank(cfg, http, state, cands, slugs):
@@ -3100,6 +3103,12 @@ def ai_rerank(cfg, http, state, cands, slugs):
             if COMPLAINT_RE.search(head) and not BIG_COMPLAINT_RE.search(head):
                 sc = min(sc, 30)  # player accusations are not news on their own
             s["dscore"] = sc
+            try:
+                same = int(d.get("same_as")) if d.get("same_as") not in (None, "", "null") else None
+            except (TypeError, ValueError):
+                same = None
+            if same and same != int(d["id"]) and 0 < same <= len(cands):
+                s["ddup"] = id(cands[same - 1])
             if d.get("why"):
                 s["dwhy"] = cut(re.sub(r"\s*[—–]\s*", ", ", str(d["why"])), 110)
         except (KeyError, ValueError, IndexError, TypeError):
@@ -3135,17 +3144,29 @@ def format_digest(cfg, state, http, t):
     week = fold_brands(cfg, sorted(week, key=lambda s: (not bumped(s), -score(cfg, s))))
     n48, n7 = dcfg.get("max_recent", 8), dcfg.get("max_week", 5)
     slugs = fg_index(cfg, http, state, t)
-    pool = recent[:n48 + 7] + week[:n7 + 3]
-    for s in pool:
-        s.pop("dscore", None)
-        s.pop("dwhy", None)
-    ai_rerank(cfg, http, state, pool, slugs)
-    dkey = lambda s: -(s["dscore"] if s.get("dscore") is not None else score(cfg, s) - (100 if s.get("urgent") else 0))
-    recent = sorted(recent[:n48 + 7], key=dkey) + recent[n48 + 7:]
-    week = sorted(week[:n7 + 3], key=dkey) + week[n7 + 3:]
-    floor = dcfg.get("min_score", 40)
-    recent = [s for s in recent if s.get("dscore") is None or s["dscore"] >= floor]
-    week = [s for s in week if s.get("dscore") is None or s["dscore"] >= dcfg.get("week_min_score", 60)]
+    pr, pw = recent[:n48 + 12], week[:n7 + 5]
+    for s in pr + pw:
+        for f in ("dscore", "dwhy", "ddup"):
+            s.pop(f, None)
+    ai_rerank(cfg, http, state, pr + pw, slugs)
+    shown = lambda s: s["dscore"] if s.get("dscore") is not None else (s.get("ai_score") if s.get("ai_score") is not None else 0)
+    if any(s.get("dscore") is not None for s in pr + pw):
+        # the scoring pass worked: list only what it scored, merge duplicates, strictly by score
+        dups = {s.get("ddup") for s in pr + pw if s.get("ddup")}
+        for s in pr + pw:
+            if s.get("ddup"):
+                tgt = next((x for x in pr + pw if id(x) == s["ddup"]), None)
+                src = news_parts(s["text"])[1].split(" · ")[0]
+                if tgt is not None and src and src not in tgt.setdefault("also", []):
+                    tgt["also"].append(src)
+        keep = lambda s: s.get("dscore") is not None and not s.get("ddup")
+        recent = [s for s in pr if keep(s) and s["dscore"] >= dcfg.get("min_score", 40)]
+        week = [s for s in pw if keep(s) and s["dscore"] >= dcfg.get("week_min_score", 60)]
+        # a story already in the last 48 hours is never repeated in "earlier this week"
+        rk = [_words(disp(x, 300)[0]) for x in recent]
+        week = [s for s in week if not any(len(_words(disp(s, 300)[0]) & w) >= 3 for w in rk)]
+    recent = sorted(recent, key=lambda s: -shown(s))
+    week = sorted(week, key=lambda s: -shown(s))
     summary = ai_digest_summary(cfg, http, recent, week)
 
     blocks = [f"🛰 <b>FairGambling radar</b> · {lt:%a} {lt.day} {lt:%b, %H:%M}" + (f"\n\n📝 <b>Summary</b>\n{esc(summary)}" if summary else "")]
