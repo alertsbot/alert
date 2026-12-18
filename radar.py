@@ -3050,27 +3050,30 @@ def ai_backfill(cfg, http, state, t, limit=160):
         s["urgent"], s["minor"] = it["urgent"], it.get("minor", False)
 
 
-RERANK_SYSTEM = """You are the editor ranking the stories for a FairGambling news digest. FairGambling is a watchdog for crypto casino players that checks operators against on-chain data and documents; it also covers online gambling enforcement and prediction markets (as finance, not casinos).
+RERANK_SYSTEM = """You are the editor scoring stories for a FairGambling news digest. FairGambling is a watchdog for crypto casino players that checks operators against on-chain data and documents; it also covers online gambling enforcement and prediction markets (as finance, not casinos).
 
-Rank the candidates against each other and give each a score from 0 to 100. Rules:
-- Every score must be different. Spread them out; do not cluster scores (no row of 80s). The best story of the batch is usually 70 to 95, a weak batch can top out at 50.
+Score each story on its own merits, from 0 to 100, for how much it matters to FairGambling. Do not compare the stories with each other and do not force a spread: two stories can have the same score, and a batch can be all low. Use the exact number that fits (for example 37, 64, 88), not round numbers by habit.
+
+How to score:
 - Big names first: Stake, Stake.us, Roobet, Shuffle, Rainbet, Rollbit, BC.Game, Gamdom, Duel, Duelbits, MetaWin, Yeet, Kick, Polymarket, Kalshi. The same event at an unknown casino is worth 20 to 40 points less.
-- Money lost or stolen, police or prosecutors acting against a crypto casino, its owners or promoters, and regulators banning a big brand rank highest. Local land-based betting busts, everyday player complaints, unknown sites going offline and repeats rank low.
-- A story marked [ALREADY ON FAIRGAMBLING] only scores above 50 if the item shows a real new step since then (new charges, a ruling, a statement, money moving). Repeats and foreign outlets re-reporting it score 20 to 45.
-- Old news re-reported by another outlet is not new. Judge by what happened, not by how dramatic the headline is.
+- Money lost or stolen, police or prosecutors acting against a crypto casino, its owners or promoters, and regulators banning a big brand score highest. Local land-based betting busts, everyday player complaints, unknown sites going offline and repeats score low.
+- A story marked [ALREADY ON FAIRGAMBLING] only scores above 50 if the item shows a real new step since then (new charges, a ruling, a statement, money moving). Another outlet re-reporting it scores 20 to 45.
+- Judge by what happened, not by how dramatic the headline is.
+
+Anchors from stories FairGambling published: hack drains $5.3M casino bankroll 95; Czech police charge 15 over Betfin 92; Turkish court holds nine for promoting Polymarket 90; Stake says Limbo paid below advertised RTP 88; Swedish prosecutor opens Rainbet case 85; Utah sues Stake.us 80; BC.Game pays $1.9M after biased shuffle 75; Polymarket sues Utah 70; Gamdom AC Milan deal 65; Kalshi funding round 55; forum complaints about a casino 30; local slot machine raid 25; unknown casino site offline 15; general crypto hack statistics 10.
 - "why": at most 12 words, plain English, no em dashes.
 
 Recent FairGambling headlines:
 {fg_recent}"""
 
-RERANK_TOOL = {"name": "rank", "description": "Scores for every candidate.",
+RERANK_TOOL = {"name": "rank", "description": "A score for every candidate, each judged on its own.",
                "input_schema": {"type": "object", "required": ["items"], "properties": {"items": {"type": "array", "items": {
                    "type": "object", "required": ["id", "score"], "properties": {
                        "id": {"type": "integer"}, "score": {"type": "integer"}, "why": {"type": "string"}}}}}}}
 
 
 def ai_rerank(cfg, http, state, cands, slugs):
-    """One comparative pass over the digest candidates so scores are spread out and consistent.
+    """One calibrated scoring pass over the digest candidates, each judged on its own against fixed anchors.
     Sets s['dscore'] (digest score) and s['dwhy']; falls back to the per-item score."""
     key = os.environ.get("ANTHROPIC_API_KEY")
     acfg = cfg.get("ai", {}) or {}
