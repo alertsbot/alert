@@ -3,7 +3,12 @@ name: radar
 on:
   schedule:
     - cron: "*/10 * * * *"   # every 10 minutes (public repo: free and unlimited)
-  workflow_dispatch: {}       # run by hand from the Actions tab
+  workflow_dispatch:          # run by hand from the Actions tab: sends a digest right away
+    inputs:
+      digest:
+        description: "Send a digest now"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -40,6 +45,7 @@ jobs:
           RADAR_WALLETS_CSV: ${{ secrets.RADAR_WALLETS_CSV }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}   # AI check, ranking and digest summary
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}   # optional: also post to a Slack channel
+          RADAR_FORCE_DIGEST: ${{ github.event_name == 'workflow_dispatch' && inputs.digest && '1' || '' }}
         run: python radar.py
       - name: Save state
         if: always()

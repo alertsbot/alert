@@ -19,6 +19,9 @@ languages, and messages you on Telegram. Runs every 10 minutes on GitHub for fre
 Routine casino wallet moves (a hot wallet sending $1M) are never listed: on-chain only shows up when it points to a hack
 or drain. A burst of "deposits collapsed" across many casinos on the same day is treated as our data feed breaking.
 
+To see a digest right now, open the **Actions** tab → **radar** → **Run workflow**. It sends one immediately
+without using up the next scheduled one.
+
 ### The AI
 
 Claude Haiku judges every new item in batches of 20 through a fixed schema (keep / topic / one clean English line /

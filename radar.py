@@ -3095,10 +3095,12 @@ def deliver(cfg, state, http, alerts, t, dry):
     state["instant_log"] = log_t
 
     slot = digest_due(cfg, state, t)
-    if slot:
+    manual = os.environ.get("RADAR_FORCE_DIGEST") == "1"  # "Run workflow" clicked on GitHub
+    if slot or manual:
         out.append((format_digest(cfg, state, http, t), "digest", dcfg.get("silent", False)))
-        state["digest_slot"] = slot
-        state["digest_at"] = iso(t)
+        if slot:  # a manual digest does not use up the scheduled one
+            state["digest_slot"] = slot
+            state["digest_at"] = iso(t)
 
     # optional old-style report (report_every_hours > 0), Telegram only: includes what the AI dropped
     if tcfg.get("report_every_hours", 0):
