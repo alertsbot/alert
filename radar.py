@@ -3057,10 +3057,11 @@ Score each story on its own merits, from 0 to 100, for how much it matters to Fa
 How to score:
 - Big names first: Stake, Stake.us, Roobet, Shuffle, Rainbet, Rollbit, BC.Game, Gamdom, Duel, Duelbits, MetaWin, Yeet, Kick, Polymarket, Kalshi. The same event at an unknown casino is worth 20 to 40 points less.
 - Money lost or stolen, police or prosecutors acting against a crypto casino, its owners or promoters, and regulators banning a big brand score highest. Local land-based betting busts, everyday player complaints, unknown sites going offline and repeats score low.
-- A story marked [ALREADY ON FAIRGAMBLING] only scores above 50 if the item shows a real new step since then (new charges, a ruling, a statement, money moving). Another outlet re-reporting it scores 20 to 45.
+- A story marked [ALREADY ON FAIRGAMBLING] loses 5 to 15 points unless the item shows a real new step (then score it normally). It keeps its weight: a government blocking a big brand is still a big story.
+- Accusations from players or forum threads (a casino "refusing to release funds", "won't pay", "scam") are not news by themselves: 15 to 30, unless the item shows over $1M, a casino-wide freeze, or a regulator, court or police involved.
 - Judge by what happened, not by how dramatic the headline is.
 
-Anchors from stories FairGambling published: hack drains $5.3M casino bankroll 95; Czech police charge 15 over Betfin 92; Turkish court holds nine for promoting Polymarket 90; Stake says Limbo paid below advertised RTP 88; Swedish prosecutor opens Rainbet case 85; Utah sues Stake.us 80; BC.Game pays $1.9M after biased shuffle 75; Polymarket sues Utah 70; Gamdom AC Milan deal 65; Kalshi funding round 55; forum complaints about a casino 30; local slot machine raid 25; unknown casino site offline 15; general crypto hack statistics 10.
+Anchors (score like these): hack drains $5.3M casino bankroll 95; Czech police charge 15 over Betfin 92; Turkey detains people for promoting Polymarket and other prediction markets 90; Stake says Limbo paid below advertised RTP 88; Swedish prosecutor opens Rainbet case 85; authorities scrutinise Rainbet over billions in deposits and a hidden owner 80; Utah sues Stake.us 80; Australia moves to block Duel 76; BC.Game pays $1.9M after biased shuffle 75; Polymarket sues Utah 70; Gamdom AC Milan deal 65; Kalshi funding round 55; local illegal betting ring busted with no online or crypto brand 40; forum users say BC.Game won't release their funds 25; local slot machine raid 25; unknown casino site offline 15; general crypto hack statistics 10.
 - "why": at most 12 words, plain English, no em dashes.
 
 Recent FairGambling headlines:
@@ -3094,7 +3095,11 @@ def ai_rerank(cfg, http, state, cands, slugs):
     for d in got.get("items", []):
         try:
             s = cands[int(d["id"]) - 1]
-            s["dscore"] = max(0, min(100, int(d["score"])))
+            sc = max(0, min(100, int(d["score"])))
+            head = disp(s, 300)[0]
+            if COMPLAINT_RE.search(head) and not BIG_COMPLAINT_RE.search(head):
+                sc = min(sc, 30)  # player accusations are not news on their own
+            s["dscore"] = sc
             if d.get("why"):
                 s["dwhy"] = cut(re.sub(r"\s*[—–]\s*", ", ", str(d["why"])), 110)
         except (KeyError, ValueError, IndexError, TypeError):
