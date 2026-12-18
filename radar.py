@@ -2834,10 +2834,18 @@ def digest_ok(cfg, s):
 
 
 def digest_due(cfg, state, t):
+    """The latest digest hour that has passed (today or yesterday), if it was not sent yet and is
+    less than 3 hours old. GitHub's schedule often skips 30+ minutes, so this never misses a slot."""
     dcfg = cfg.get("digest", {}) or {}
     lt = t.astimezone(local_tz(cfg))
-    slot = f"{lt:%Y-%m-%d} {lt.hour:02d}"
-    if lt.hour in dcfg.get("hours", [8, 12, 16, 20]) and state.get("digest_slot") != slot:
+    hours = sorted(dcfg.get("hours", [8, 12, 16, 20]))
+    cands = [lt.replace(hour=h, minute=0, second=0, microsecond=0) - dt.timedelta(days=d) for d in (0, 1) for h in hours]
+    past = [c for c in cands if c <= lt]
+    if not past:
+        return None
+    last = max(past)
+    slot = f"{last:%Y-%m-%d} {last.hour:02d}"
+    if state.get("digest_slot") != slot and lt - last < dt.timedelta(hours=dcfg.get("late_hours", 3)):
         return slot
     return None
 
