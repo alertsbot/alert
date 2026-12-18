@@ -1994,7 +1994,7 @@ def add_to_stories(state, items, t, keep_hours=48):
             continue
         st = {"check": sig[0], "sig": sorted(sig[1]), "text": it["text"], "key": it["key"], "urgent": it["urgent"], "minor": it.get("minor", False),
               "level": it["level"], "first": iso(t), "last": iso(t), "sources": 1}
-        for f in ("line", "ai_keep", "ai_score", "why", "also", "topic", "summary", "details", "foreign", "ai_failed"):
+        for f in ("line", "ai_keep", "ai_score", "why", "also", "topic", "summary", "details", "foreign", "ai_failed", "rubric"):
             if it.get(f) is not None:
                 st[f] = it[f]
         stories.append(st)
@@ -2517,20 +2517,41 @@ AI_SYSTEM = """You are the night editor for a news alert feed. The reader is a j
 THE ONE RULE: missing an important story is far worse than showing an extra one. If you are unsure, choose "update", never "drop". Only drop what is clearly off the beat.
 
 ABOUT FAIRGAMBLING (use this to judge and score):
-- A watchdog, not an affiliate site. Readers are crypto casino players (Stake, Roobet, Shuffle, Rainbet, BC.Game, Rollbit, Gamdom, Duel and the rest). The edge is on-chain data: checking what operators claim.
-- Biggest stories: hacks and drains, frozen withdrawals, casinos vanishing, police and regulators acting against crypto casinos or their owners, leaked documents (the Curacao files), licensing (Curacao, Anjouan), player money disputes at named casinos, and enforcement against people who promote gambling or prediction markets.
-- Prediction markets (Kalshi, Polymarket) are covered as mainstream finance and regulation, never as crypto casinos. A real legal step (ruling, ban, arrests, charges) matters; routine filings matter less.
-- Streamer gambling drama is low unless there is a business, legal or data angle. Land-based local busts, lottery winners and sports results are low or off the beat.
-- A story is worth more when FairGambling can add its own data or research to it, and when it is new: a follow-up with a real new step counts, a repeat of old news does not.
+- A watchdog for crypto casino players, not an affiliate site. The edge is on-chain data and documents: checking what operators claim. It covers crypto casinos first, then online gambling regulation and enforcement, then prediction markets (Kalshi, Polymarket) as mainstream finance and law, never as crypto casinos.
+- Big names come first. Tier 1: Stake (and Stake.us), Roobet, Shuffle, Rainbet, Rollbit, BC.Game, Gamdom, Duel, Duelbits, MetaWin, Yeet, Kick, Polymarket, Kalshi. The same event at a tier 1 brand scores 10 to 20 points higher than at a small or unknown casino. A small casino only ranks high for a hack, an exit scam or police action.
+- What makes news (in this order): money lost or stolen (hacks, drains, bankroll gone, casino vanishing); police, prosecutors and courts acting against crypto casinos, their owners or promoters; regulators blocking, banning or fining a brand; a casino admitting its games paid less than advertised, or paying players back; leaked documents and data about operators; ownership, licences (Curacao, Anjouan) and big deals or sponsorships of tier 1 brands; prediction market rulings, bans and arrests.
+- What is NOT news, however it is worded:
+  * single players or forum threads saying a casino won't pay, is delaying a withdrawal, closed their account or asked for KYC. This happens every day at every casino. Score it 15 to 35 and keep "report", unless it is huge (over $1M), hits many players at once with the operator confirming it, comes with a casino-wide halt or the site going offline, or a regulator or court is involved.
+  * routine casino wallet moves, small sites going down, freeze batches with no casino named
+  * streamer drama with no business, legal or data angle; land-based local busts; lottery winners; sports results, odds and tips; affiliate "best casino" lists
+  * general crypto hacks and market news with no gambling link
+- A follow-up only counts with a real new step (charges, a ruling, money moving, a statement). Repeats of old news score low.
+- Never invent an angle. Judge the item for what it says, not for what FairGambling might do with it.
+
+CALIBRATION, from stories FairGambling actually published (score them like this):
+- 95: "Nine crypto casinos offline as $5.3M bankroll drained" (hack)
+- 92: "Czech police charge 15 over Betfin crypto casino"
+- 90: "Turkish court holds nine for promoting Polymarket"
+- 88: "Stake says Limbo paid below 99% RTP for six years"
+- 85: "Swedish prosecutor opens investigation into Rainbet", "Australia orders ISPs to block Duel"
+- 80: "Stake.us stops taking new players", "Utah sues Stake.us", "Rainbet leak shows UK players and weak safety checks"
+- 75: "BC.Game pays $1.9M after biased shuffle found in video poker", "Rollbit plans $10M payout over Plinko house edge", "Ex-UFC fighters charged with fixing fights for bettors"
+- 70: "Polymarket sues Utah over its markets", "California sues to shut down Kalshi's sports markets", "Stake player wins CA$80M on one spin"
+- 65: "Gamdom becomes AC Milan's casino partner", "Leicester ends BC.Game shirt deal", "Stake signs Anthony Joshua"
+- 55: "Kalshi seeks funding at $65B valuation", "Brazil extends betting ban for 60 days"
+- 30: "BitcoinTalk users say BC.GAME won't release their funds" (everyday complaint)
+- 25: "Police seize slot machines in a local raid", "Small Anjouan casino site is down"
+- 10: "Chainalysis: crypto hacks top $10B in 2026", "NY AG settles with AT&T", match previews and betting tips
+
+Recent FairGambling headlines (what we cover and how often; a story we already wrote only scores high again with a real new step):
+{fg_recent}
 
 SCORE (0-100), be strict and use the whole range:
-- 90-100: breaking for FairGambling right now (a hack or drain at a casino or prediction market; arrests, raids or seizures at a crypto casino or of its promoters; a top crypto casino banned, blocked or shut).
-- 70-89: a strong story to write today (regulator or court action against a gambling brand, leaks, players unpaid at a named casino, a prediction market ruling or ban taking effect).
+- 90-100: breaking for FairGambling right now.
+- 70-89: a strong story to write today.
 - 50-69: worth a look or a follow-up line.
 - 30-49: background the journalist may want to know.
-- below 30: off the beat.
-
-Each run you get numbered items found by automatic checks: news searches in many languages, gambling trade outlets, block explorers watching casino wallets, a hack database, casino websites going up and down, licence registers, BitcoinTalk and Telegram. Each item shows its kind and what the rule-based filter thought. The filter is crude, so judge for yourself, except that you never hide on-chain, wallet, site or licence facts (the code keeps those anyway).
+- below 30: off the beat or everyday noise.
 
 For every item decide "keep":
 - "urgent": could become a story within hours, so the journalist should look now.
@@ -2540,8 +2561,8 @@ For every item decide "keep":
   * a regulator or court banning, blocking, suspending or shutting down a gambling brand, or revoking a licence
   * big money leaving a watched attacker wallet or a casino bankroll
   * a real development in a story listed under "Ongoing stories" (an arrest, a statement, funds moving, a ruling)
-- "update": on the beat but not an emergency: lawsuits and court steps, new laws and regulation, licences, tax, company deals and ownership, layoffs, big wins, smaller wallet moves, players saying a casino won't pay, streamer gambling stories with a business or legal angle, research and data about gambling.
-- "report": loosely related: local land-based busts (slot machines seized, a poker den raided), court docket entries with no news, industry chatter, podcasts, partnerships of small brands. These go to a daily digest only, not to the reader's phone.
+- "update": on the beat but not an emergency: lawsuits and court steps, new laws and regulation, licences, tax, company deals and ownership, layoffs, big wins, streamer gambling stories with a business or legal angle, research and data about gambling.
+- "report": loosely related or everyday noise: single players or forum threads saying a casino won't pay, local land-based busts (slot machines seized, a poker den raided), court docket entries with no news, industry chatter, podcasts, partnerships of small brands. These are counted, not listed.
 - "drop": clearly off the beat: sport results, standings, previews and transfer news; odds, picks and betting tips; promo, bonus and referral codes; casino reviews and best-of lists; celebrity gossip; horse racing results; lottery winner human-interest stories; crypto hacks and market news with no gambling link.
 
 Calibration from real items:
@@ -2618,6 +2639,13 @@ def ai_call_text(http, key, acfg, system, user, max_tokens=600):
     return "".join(c.get("text", "") for c in r.json().get("content", []) if c.get("type") == "text").strip()
 
 
+RUBRIC = "2"  # bump when the scoring rules change: stories from the last week are re-scored before the next digest
+COMPLAINT_RE = re.compile(r"won'?t (pay|release)|refus\w* (to )?(pay|release)|not paying|withdraw\w* (delay|stuck|pending|blocked|refused)|"
+                          r"(closed|locked|frozen|blocked) (my |their )?account|kyc|confiscat|complain|scam thread|bitcointalk", re.I)
+BIG_COMPLAINT_RE = re.compile(r"\$\s?\d+(\.\d+)?\s?(m|million|b|billion)\b|all (users|players|withdrawals)|"
+                              r"withdrawals? (paused|suspended|halted) (for|across)|regulator|court|police|lawsuit|class action", re.I)
+
+
 def ai_review(cfg, http, items, state=None):
     """Claude reads the new items, sorts them and writes one clear English line each.
     Safety rails in code: measured facts are never hidden, rule-urgent items never go below the
@@ -2646,7 +2674,8 @@ def ai_review(cfg, http, items, state=None):
         kind = CATS.get(it["check"], ("", it["check"]))[1]
         rows.append(f"{i}. [{kind}] (filter: {rule}) {cut(plain(it['text']), 420)}")
     head = "Ongoing stories (last 3 days):\n" + ("\n".join(ongoing) or "- none") + "\n\nNew items:\n"
-    system = AI_SYSTEM.format(brands=brands)
+    fg_recent = "\n".join("- " + x for x in ((state or {}).get("fg_index", {}).get("recent") or [])[:40]) or "- (not loaded yet)"
+    system = AI_SYSTEM.format(brands=brands, fg_recent=fg_recent)
     # Small batches through a tool with a schema: the answer is always valid JSON and never cut off
     # mid-way (the old single 80-item call ran out of tokens and failed with JSONDecodeError).
     size = acfg.get("batch_size", 20)
@@ -2713,7 +2742,13 @@ def ai_review(cfg, http, items, state=None):
             online = (b and b.group(0).lower() not in AMBIGUOUS_BRANDS) or CRYPTO_RE.search(head) or \
                 re.search(r"online|casino|sportsbook|betting site|website|crypto|prediction market", head, re.I)
             keep = "update" if online else "report"
+        if keep != "urgent" and COMPLAINT_RE.search(head) and not BIG_COMPLAINT_RE.search(head):
+            # everyday "casino won't pay me" threads: counted, never ranked as news
+            it["ai_score"] = min(it.get("ai_score", 30), 35)
+            if keep == "update":
+                keep = "report"
         it["ai_keep"] = keep
+        it["rubric"] = RUBRIC
         if it["check"] in HARD_CHECKS:
             # measured facts are never hidden. Plain hot-wallet outflows (out:) may be calmed to the update;
             # drains, fan-ins, parked or attacker money, mixers and licences always ring.
@@ -2870,14 +2905,19 @@ def fg_index(cfg, http, state, t):
     if st.get("at") and t - parse_iso(st["at"]) < dt.timedelta(hours=3):
         return st.get("slugs", [])
     slugs = set(st.get("slugs", []))
+    recent = []
     for url in (cfg.get("digest", {}) or {}).get("fg_pages", ["https://www.fairgambling.com/news",
                                                              "https://www.fairgambling.com/spotlight"]):
         try:
             txt = http.get(url).text
-            slugs |= set(re.findall(r'href="(?:https://www\.fairgambling\.com)?/(?:news|spotlight)/([a-z0-9-]{8,})"', txt))
+            found = re.findall(r'href="(?:https://www\.fairgambling\.com)?/(?:news|spotlight)/([a-z0-9-]{8,})"', txt)
+            slugs |= set(found)
+            recent += [f.replace("-", " ").capitalize() for f in dict.fromkeys(found) if not f.startswith("authors")]
         except Exception:
             pass
     st["slugs"], st["at"] = sorted(slugs)[-2000:], iso(t)
+    if recent:
+        st["recent"] = list(dict.fromkeys(recent))[:60]
     return st["slugs"]
 
 
@@ -2943,7 +2983,8 @@ def ai_digest_summary(cfg, http, top48, week):
               "for crypto casino players that checks operators against on-chain data and also covers online gambling "
               "regulation and prediction markets (as finance, not casinos). Write at most 3 sentences (70 words) in plain, "
               "professional English: the most important development for FairGambling first, then what else is worth a "
-              "look, and say which item looks like a story FairGambling should write if one does. Use only facts from the "
+              "look. Follow the ranking you are given: the first item is the most important. Never invent an angle or say what "
+              "FairGambling could do with a story, and never lead with everyday player complaints. Use only facts from the "
               "list and attribute allegations. No hype, no em dashes, no colon reveals, no lists, no headline fragments. "
               "If nothing stands out, say so in one sentence.")
     user = ("Last 48 hours, most important first:\n" + "\n".join("- " + disp(s, 200)[0] for s in top48[:10])
@@ -2963,14 +3004,15 @@ def ai_digest_summary(cfg, http, top48, week):
         return f"⚠️ AI summary unavailable ({type(e).__name__} {code})".strip()
 
 
-def ai_backfill(cfg, http, state, t, limit=100):
+def ai_backfill(cfg, http, state, t, limit=160):
     """Stories from this week that the AI never judged (stored while it was failing): judge them now,
     before a digest, so they are not hidden. Each story is tried once."""
     if not ai_on():
         return
     week = dt.timedelta(days=(cfg.get("digest", {}) or {}).get("keep_days", 7))
-    cands = [s for s in state.get("stories", []) if not s.get("ai_keep") and not s.get("backfilled")
-             and s["check"] not in HARD_CHECKS and not s.get("minor") and t - parse_iso(s["first"]) <= week]
+    cands = [s for s in state.get("stories", []) if s.get("rubric") != RUBRIC and s.get("backfilled") != RUBRIC
+             and s["check"] not in HARD_CHECKS and t - parse_iso(s["first"]) <= week
+             and (not s.get("minor") or s.get("ai_keep"))]
     cands = sorted(cands, key=lambda s: s["first"], reverse=True)[:limit]
     if not cands:
         return
@@ -2980,8 +3022,8 @@ def ai_backfill(cfg, http, state, t, limit=100):
     for s, it in zip(cands, items):
         if "ai_pending" in it:
             continue  # the AI failed: try again before the next digest
-        s["backfilled"] = True
-        for f in ("line", "ai_keep", "ai_score", "why", "topic", "summary", "details"):
+        s["backfilled"] = RUBRIC
+        for f in ("line", "ai_keep", "ai_score", "why", "topic", "summary", "details", "rubric"):
             if it.get(f) is not None:
                 s[f] = it[f]
         s["urgent"], s["minor"] = it["urgent"], it.get("minor", False)
@@ -3117,6 +3159,8 @@ def deliver(cfg, state, http, alerts, t, dry):
         it["minor"] = classify(cfg, it) == "minor"
         it["urgent"] = not it["minor"] and is_urgent(cfg, Alert(it["level"], it["check"], it["key"], it["text"]))
         it.pop("ai_pending", None)
+    if ai_on():
+        fg_index(cfg, http, state, t)  # our own recent headlines teach the AI what we cover (cached 3h)
     ai_review(cfg, http, batch, state)
     hold = []
     if ai_on():
