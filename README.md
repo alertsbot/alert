@@ -1,18 +1,39 @@
 # Casino radar
 
 Watches casinos, their wallets and contracts, freezes, hacks, licences, forums and news in dozens of
-languages, and messages you on Telegram. Runs every 10 minutes on GitHub for free. No AI.
+languages, and messages you on Telegram. Runs every 10 minutes on GitHub for free.
 
-## What you get on Telegram
+## What you get (Telegram, and Slack if set up)
 
-- **🚨 URGENT**: its own message, with sound, the moment it is found. Every urgent message starts with 🚨 URGENT.
-- **🛰 Update** (every 10 minutes, only when something is new): one short line per story, grouped by type, silent.
-- **📚 5-hour report**: every story from the last 5 hours, each story once, urgent ones on top, plus any check that stopped working.
+- **🚨 BREAKING**: its own message, with sound, the moment it is found. Only real emergencies: a casino contract or
+  wallet drained, an admin change, stolen or parked money moving, a priority casino down or seized, a licence cluster
+  going down, a gambling hack, or a news story the AI scores 85+ (police, regulator, hack). At most 8 a day.
+- **🛰 Digest** at 08:00, 12:00, 16:00 and 20:00 (Madrid):
+  1. a 2 to 3 sentence AI summary of what matters,
+  2. **LAST 48 HOURS**: up to 8 stories, ranked, one line each with its date, source, "+N more sources", 🆕 if new since
+     the last digest, 🚨 if it was breaking, ✅ on FG if FairGambling already covered it,
+  3. **EARLIER THIS WEEK**: up to 5 older stories that got new coverage or are big,
+  4. one footer line counting the routine stuff (small sites down, wallet moves, freezes, filtered items) and any
+     warning (AI check failing, a data feed broken, many sites down at once = our network).
 
-The same story from several outlets or checks is merged into one line with "(+N sources)", never sent twice.
-Search Telegram for `#urgent`, `#report`, `#onchain`, `#news` or a brand tag like `#betfin` to find past items.
+Routine casino wallet moves (a hot wallet sending $1M) are never listed: on-chain only shows up when it points to a hack
+or drain. A burst of "deposits collapsed" across many casinos on the same day is treated as our data feed breaking.
 
-### What counts as urgent
+### The AI
+
+Claude Haiku judges every new item in batches of 20 through a fixed schema (keep / topic / one clean English line /
+score 0-100), merges duplicates and writes the digest summary. If the AI call fails, items wait for the next run
+instead of being shown unfiltered; after 3 failed runs the rule-based filter is used. The digest says when it is failing.
+
+### Slack
+
+1. In Slack: **apps → Incoming Webhooks** (api.slack.com/apps → Create app → From scratch → Incoming Webhooks → on →
+   *Add New Webhook to Workspace* → pick the channel, e.g. #radar).
+2. Copy the webhook URL (`https://hooks.slack.com/services/...`).
+3. GitHub repo → Settings → Secrets and variables → Actions → New repository secret: `SLACK_WEBHOOK_URL`, paste the URL.
+4. Next run, breaking alerts and digests also go to that channel. Choose what goes to Slack in `config.yaml` → `slack.send`.
+
+### What the checks flag (before the AI and the digest filter)
 
 | Area | Urgent when |
 |---|---|

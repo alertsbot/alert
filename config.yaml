@@ -10,9 +10,7 @@ run_budget_seconds: 300  # public repo, every 10 min. Private repo: 30 (and sche
 telegram:
   # Every run (10 min): urgent stories one by one with sound, then one short update with the rest.
   # Every report_every_hours: a report of every story in that window, each story once, urgent on top.
-  report_every_hours: 24   # daily digest, includes what the AI filtered out
-  update_every_minutes: 30 # the ranked 24-hour update
-  update_window_hours: 24
+  report_every_hours: 0    # old-style report (lists what the AI filtered out). 0 = off; the digest below replaces it
   timezone: Europe/Madrid   # times in messages and what "today" means
   update_items: 0           # 0 = show every story (no limit); long updates are split into several messages
   updates_silent: true        # the 10-minute update arrives without sound; urgent always rings
@@ -24,6 +22,32 @@ telegram:
   #  urgent: 2
   #  updates: 3
   #  reports: 4
+
+# ================================================================ digest
+# Every 10 minutes the radar checks everything, but it only messages you in two ways:
+#  - BREAKING: its own message, with sound, right away. Only drains, hacks, seizures, priority
+#    casinos going down, licence clusters, and news the AI scores instant_min_score or higher.
+#  - DIGEST at the hours below: AI summary, the last 48 hours ranked (each line dated), the stories
+#    from earlier in the week that are still developing, and one footer line of counts for the routine stuff
+#    (small sites down, wallet moves, freezes, filtered items) plus any warning (AI or data feed broken).
+digest:
+  hours: [8, 12, 16, 20]     # local time (telegram.timezone)
+  silent: false
+  recent_hours: 48
+  keep_days: 7               # how long a story is remembered (dedupe + "earlier this week")
+  max_recent: 8              # lines in LAST 48 HOURS
+  max_week: 5                # lines in EARLIER THIS WEEK
+  min_score: 40              # AI score needed to be listed at all
+  week_min_score: 60         # older stories need this score, or new coverage in the last 48h
+  instant_min_score: 85      # AI score for a news story to break through as BREAKING
+  max_instant_per_day: 8     # more than this in 24h: the rest wait for the digest
+  ai_max_tries: 3            # runs an item waits for a working AI check before the rule filter is used
+  fg_pages: [https://www.fairgambling.com/news, https://www.fairgambling.com/spotlight]  # "✅ on FG" marks
+
+# ================================================================ slack
+# Messages also go to Slack when the SLACK_WEBHOOK_URL secret is set (see README).
+slack:
+  send: [instant, digest]    # what goes to Slack: instant (breaking) and/or digest
 
 # ================================================================ tokens
 token_rules: {drop_6h_pct: 20, drop_24h_pct: 25}
@@ -97,6 +121,7 @@ chains:
   big_payout_usd: 2000000   # casino wallet paying this much to a normal address = possible big win (HIGH)
   deposit_drop_share: 0.25    # hot wallet deposits yesterday below 25% of its 7-day average = DEPOSITS COLLAPSED (urgent)
   deposit_min_avg_usd: 50000  # only for wallets averaging at least this much a day
+  deposit_outage_min: 3       # this many wallets "collapsing" on the same day = our data feed broke: one warning, no alerts
   fresh_max_txs: 3          # receiver with this many transactions or fewer counts as fresh
   max_blocks_per_run: 20000
   mixers:                   # receivers that mean money is being moved or hidden
@@ -277,4 +302,5 @@ solana:
 # Only runs when the GitHub secret ANTHROPIC_API_KEY is set. Without it the radar works as before.
 ai:
   model: claude-haiku-5-5
-  max_items: 80
+  max_items: 120    # judged per run; the rest wait for the next run
+  batch_size: 20    # items per AI call (small batches never get cut off)
