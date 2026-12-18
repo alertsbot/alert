@@ -901,16 +901,32 @@ def news_jobs(ncfg, extra_brands=()):
     return jobs
 
 
+def big_jobs(ncfg):
+    """Big names, no keyword filter: one search per group of names per edition."""
+    names = ncfg.get("big_brands", [])
+    size = ncfg.get("big_per_query", 6)
+    out = []
+    for e, ed in enumerate(ncfg.get("editions", [])):
+        for i in range(0, len(names), size):
+            out.append((e, " OR ".join(f'"{b}"' for b in names[i:i + size]), "big"))
+    return out
+
+
 def check_news(cfg, state, http, t, budget=None):
     ncfg = cfg.get("news", {})
     st = state.setdefault("news", {"seen": []})
     seen = set(st.get("seen", []))
     first_run = not seen
-    jobs = news_jobs(ncfg, cfg.get("wallet_brands", []))
+    eds_all = ncfg.get("editions", [])
+    core = set(ncfg.get("core_editions", ["US", "GB"]))
+    big = big_jobs(ncfg)
+    big_core = [j for j in big if eds_all[j[0]].get("country") in core]
+    big_rest = [j for j in big if eds_all[j[0]].get("country") not in core]
+    jobs = big_rest + news_jobs(ncfg, cfg.get("wallet_brands", []))
     batch = rotate(jobs, state.setdefault("cursors", {}), "news", ncfg.get("queries_per_run", 40))
-    # priority searches run every time (English, US edition), ahead of the rotation
-    us = next((i for i, ed in enumerate(ncfg.get("editions", [])) if ed.get("country") == "US"), 0)
-    batch = [(us, q, "brand") for q in ncfg.get("priority", [])] + batch
+    # big names in the core editions and any fixed priority searches run every time, ahead of the rotation
+    us = next((i for i, ed in enumerate(eds_all) if ed.get("country") == "US"), 0)
+    batch = big_core + [(us, q, "brand") for q in ncfg.get("priority", [])] + batch
     eds = ncfg.get("editions", [])
     exclude = [x.lower() for x in ncfg.get("exclude_sources", [])]
     hot = re.compile("|".join(re.escape(b.lower()) for b in ncfg.get("brands", []) + ncfg.get("hot_words", [])), re.I)
@@ -927,6 +943,7 @@ def check_news(cfg, state, http, t, budget=None):
         except Exception as ex:
             if "rate limited" in str(ex):
                 stop.set()
+                log("newslimit: google rate limited")
             log(f"news {ed['lang']}: {ex}")
             return job, []
 
@@ -955,7 +972,7 @@ def check_news(cfg, state, http, t, budget=None):
                 pass
             if kind == "harvest" and not hot.search(it["title"]) and not topic_re_news.search(it["title"]):
                 continue
-            level = HIGH if kind == "brand" or hot.search(it["title"]) else LOW
+            level = HIGH if kind in ("brand", "big") or hot.search(it["title"]) else LOW
             alerts.append(Alert(level, "news", f"n:{k}", f"[{ed['lang']}] {it['title']} ({it['date'][5:16]}) {it['link']}"))
     st["seen"] = list(seen)[-8000:]
     return alerts
@@ -1789,6 +1806,25 @@ PROMO_RE = re.compile(r"\b(best|top \d+|top-rated|recommend\w*|review|reviews|bo
                       r"guide|how to|ranked|ranking|list of|sign.?up|welcome offer|vip program)\b", re.I)
 
 
+_BIG_RE = {}
+
+
+def big_re(cfg):
+    names = tuple((cfg.get("news", {}) or {}).get("big_brands", []))
+    if names not in _BIG_RE:
+        alts = set()
+        for n in names:
+            n = n.lower()
+            alts.add(n)
+            for suf in (".com", ".us", ".io", " casino"):
+                if n.endswith(suf) and len(n) - len(suf) >= 4:
+                    alts.add(n[: -len(suf)])  # "Stake.com" also matches "Stake casino", "Roobet.com" matches "Roobet"
+        alts -= {"stake", "kick", "duel", "yeet", "gamdom casino"}  # common words: only the full brand forms count
+        safe = [a for a in alts if a not in AMBIGUOUS_BRANDS]
+        _BIG_RE[names] = re.compile(r"(?<![\w.])(" + "|".join(sorted(map(re.escape, safe), key=len, reverse=True)) + r")s?(?![\w])", re.I) if safe else re.compile(r"(?!x)x")
+    return _BIG_RE[names]
+
+
 def classify(cfg, it):
     """After translation: is it clearly about our beat (update), or only maybe (report only)?"""
     if it["check"] == "wallets":
@@ -1805,6 +1841,9 @@ def classify(cfg, it):
         return "minor"  # translation failed: never shown untranslated
     if (SPORT_RE.search(head) or SPORT_EXTRA.search(head)) and not BUSINESS_RE.search(head):
         return "minor"  # match reports, standings and tips, even when a betting brand sponsors the league
+    if big_re(cfg).search(head):
+        it["big"] = True
+        return "major"  # a big name: no keyword filter, the AI decides
     brand_re = outlet_terms(cfg)[0]
     b = brand_re.search(head)
     strong_brand = b is not None and b.group(0).lower() not in AMBIGUOUS_BRANDS
@@ -2620,13 +2659,54 @@ AI_TOOL = {
             "same_as": {"type": ["integer", "null"]}}}}}}}
 
 
+AI_USAGE = {"in": 0, "out": 0, "cache_read": 0, "cache_write": 0}
+
+
+def _track(acfg, js):
+    u = (js or {}).get("usage") or {}
+    AI_USAGE["in"] += u.get("input_tokens", 0) or 0
+    AI_USAGE["out"] += u.get("output_tokens", 0) or 0
+    AI_USAGE["cache_read"] += u.get("cache_read_input_tokens", 0) or 0
+    AI_USAGE["cache_write"] += u.get("cache_creation_input_tokens", 0) or 0
+
+
+def ai_run_cost(acfg):
+    p = lambda k, d: float(acfg.get(k, d)) / 1e6
+    return (AI_USAGE["in"] * p("price_in", 0.10) + AI_USAGE["out"] * p("price_out", 0.50)
+            + AI_USAGE["cache_read"] * p("price_cache_read", 0.01) + AI_USAGE["cache_write"] * p("price_cache_write", 0.125))
+
+
+def ai_month_spend(state):
+    month = now().strftime("%Y-%m")
+    return float(((state or {}).get("ai_spend") or {}).get(month, 0.0))
+
+
+def ai_book_spend(cfg, state):
+    """Add this run's AI cost to the month's total and reset the counters."""
+    cost = ai_run_cost(cfg.get("ai", {}) or {})
+    if cost:
+        month = now().strftime("%Y-%m")
+        sp = state.setdefault("ai_spend", {})
+        sp[month] = round(sp.get(month, 0.0) + cost, 6)
+        for k in list(sp)[:-3]:
+            sp.pop(k, None)
+    for k in AI_USAGE:
+        AI_USAGE[k] = 0
+    return cost
+
+
+def _system(text):
+    return [{"type": "text", "text": text, "cache_control": {"type": "ephemeral"}}]
+
+
 def ai_call_tool(http, key, acfg, system, user, tool, max_tokens=None):
     body = {"model": acfg.get("model", "claude-haiku-5-5"), "max_tokens": max_tokens or acfg.get("max_tokens", 8000),
-            "system": system, "messages": [{"role": "user", "content": user}],
+            "system": _system(system), "messages": [{"role": "user", "content": user}],
             "tools": [tool], "tool_choice": {"type": "tool", "name": tool["name"]}}
     r = http.post("https://api.anthropic.com/v1/messages", json=body, timeout=90,
                   headers={"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"})
     r.raise_for_status()
+    _track(acfg, r.json())
     for c in r.json().get("content", []):
         if c.get("type") == "tool_use":
             return c.get("input") or {}
@@ -2635,10 +2715,11 @@ def ai_call_tool(http, key, acfg, system, user, tool, max_tokens=None):
 
 def ai_call_text(http, key, acfg, system, user, max_tokens=600):
     body = {"model": acfg.get("model", "claude-haiku-5-5"), "max_tokens": max_tokens,
-            "system": system, "messages": [{"role": "user", "content": user}]}
+            "system": _system(system), "messages": [{"role": "user", "content": user}]}
     r = http.post("https://api.anthropic.com/v1/messages", json=body, timeout=60,
                   headers={"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"})
     r.raise_for_status()
+    _track(acfg, r.json())
     return "".join(c.get("text", "") for c in r.json().get("content", []) if c.get("type") == "text").strip()
 
 
@@ -2659,8 +2740,19 @@ def ai_review(cfg, http, items, state=None):
     acfg = cfg.get("ai", {}) or {}
     if not key or not items or acfg.get("enabled", True) is False:
         return None
-    batch = items[:acfg.get("max_items", 80)]
-    for it in items[len(batch):]:
+    spend, cap = ai_month_spend(state), float(acfg.get("monthly_budget_usd", 15))
+    if spend >= cap * 1.3:
+        for it in items:
+            it["ai_failed"] = True  # budget used up: rule-based filter until next month
+        if state is not None:
+            state["ai_error"] = f"monthly AI budget reached (${spend:.2f})"
+        return None
+    cands = [it for it in items if acfg.get("judge_minor") or not it.get("minor") or it["check"] in HARD_CHECKS]
+    if spend >= cap:
+        cands = [it for it in cands if it.get("big") or it["check"] in HARD_CHECKS]  # over budget: big names only
+    cands.sort(key=lambda it: (not it.get("big"), not it.get("urgent"), it["check"] not in HARD_CHECKS))
+    batch = cands[:acfg.get("max_items", 80)]
+    for it in cands[len(batch):]:
         it["ai_pending"] = it.get("ai_pending", 0)  # judged next run
     brands = ", ".join(dict.fromkeys(cfg.get("wallet_brands", []) + (cfg.get("forum", {}) or {}).get("brands", [])))[:3000]
     ongoing = []
@@ -3211,6 +3303,9 @@ def format_digest(cfg, state, http, t):
         q = len(state.get("ai_queue", []))
         warn.append(f"AI check failing ({state['ai_error']})" + (f", {q} items waiting" if q else ""))
     warn += health_lines(state, t)
+    acfg = cfg.get("ai", {}) or {}
+    if os.environ.get("ANTHROPIC_API_KEY"):
+        foot += (" · " if foot else "") + f"AI this month ${ai_month_spend(state) + ai_run_cost(acfg):.2f} of ${float(acfg.get('monthly_budget_usd', 15)):.0f}"
     tail = (f"<i>Since {when_str(cfg, iso(since))}: {esc(foot)}</i>" if foot else "")
     if warn:
         tail += ("\n" if tail else "") + "\n".join(f"⚠️ {esc(w)}" for w in dict.fromkeys(warn))
@@ -3359,6 +3454,8 @@ def deliver(cfg, state, http, alerts, t, dry):
             body = "\n\n".join(parts) if parts else "Nothing new in this window."
             out.append((head + "\n\n" + body, "report", False))
 
+    cost = ai_book_spend(cfg, state)
+    print(f"ai: {len(batch)} items in, run cost ${cost:.4f}, month ${ai_month_spend(state):.2f}")
     for text, kind, silent in out:
         if dry:
             print(text + "\n")

@@ -146,10 +146,10 @@ hacks:
 # ================================================================ outlets (RSS)
 outlets:
   file: outlets.txt
-  feeds_per_run: 900        # feeds read per run, in rotation
+  feeds_per_run: 4000       # feeds read per run (all known outlets, learned ones included)
   files: [outlets.txt, outlets_global.txt]
   discover_per_run: 150     # outlets whose feed address is looked up per run
-  threads: 64
+  threads: 96
   max_age_hours: 48
   trigger_words: [hack, hacked, exploit, exploited, drained, drain, stolen, breach, attacker, frozen, freeze, seized,
                   withdrawals, insolvent, exit scam, rug pull, arrested, raid, charged, indicted, lawsuit, sued, fined,
@@ -161,15 +161,18 @@ outlets:
 # "brand" queries: brand names next to trigger words (HIGH).
 # "queries": generic local searches without brands (LOW unless a brand or hot word appears).
 news:
-  queries_per_run: 120
-  # searched on EVERY run (not in rotation), so a big-name story is caught within one run.
-  # No trouble words: any fresh headline about these names is picked up and the AI decides.
-  priority: ['"Polymarket"', '"Kalshi"', '"Stake.com" OR "Stake casino" OR "Stake.us" OR "Easygo"',
-             '"Roobet" OR "Shuffle.com" OR "Rainbet" OR "Rollbit"', '"BC.Game" OR "Gamdom" OR "Duel.com" OR "Duelbits" OR "MetaWin"',
-             '"crypto casino"', '"prediction market" OR "prediction markets"', '"sweepstakes casino"']
+  queries_per_run: 360      # rotation searches per run (on top of the every-run searches below)
+  # BIG NAMES: no keyword filter. Every fresh headline that names one goes to the AI, which decides.
+  # Searched every run in the core editions, and in every other edition in rotation (each edition every 1 to 2 runs).
+  big_brands: [Stake.com, Stake casino, Stake.us, Easygo, Roobet, Shuffle.com, Rainbet, Rollbit, BC.Game, Gamdom,
+               Duel.com, Duelbits, MetaWin, Yeet casino, Kick.com, Polymarket, Kalshi, Cloudbet, BetFury, Bitcasino,
+               Sportsbet.io, 1xBet, Winna, Razed, Thunderpick, "crypto casino", "prediction market", "sweepstakes casino"]
+  big_per_query: 6
+  core_editions: [US, GB, AU, IN, DE, ES, BR, TR, FR, IT, NL, PH, CZ, FI, SE]  # big names searched here on every run
+  priority: []              # extra fixed searches run every time (US edition)
   learn_max: 8000           # outlets learned from Google News sources
   harvest_words: true       # broad local searches that mainly discover new outlets
-  threads: 4
+  threads: 8
   brands_per_query: 10
   max_age_hours: 36
   exclude_sources: [fairgambling]
@@ -308,5 +311,11 @@ solana:
 # Only runs when the GitHub secret ANTHROPIC_API_KEY is set. Without it the radar works as before.
 ai:
   model: claude-haiku-5-5
-  max_items: 120    # judged per run; the rest wait for the next run
-  batch_size: 20    # items per AI call (small batches never get cut off)
+  max_items: 400    # judged per run, big names first; the rest wait for the next run
+  batch_size: 25    # items per AI call (small batches never get cut off)
+  judge_minor: false        # items the keyword filter calls off-beat are counted, not sent to the AI
+  monthly_budget_usd: 15    # past this: only big names are judged. Past 1.3x: the AI pauses until next month
+  price_in: 0.10            # USD per million tokens, Claude Haiku 5.5 (platform.claude.com/docs pricing)
+  price_out: 0.50
+  price_cache_read: 0.01
+  price_cache_write: 0.125
