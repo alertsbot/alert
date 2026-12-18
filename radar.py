@@ -2516,6 +2516,20 @@ AI_SYSTEM = """You are the night editor for a news alert feed. The reader is a j
 
 THE ONE RULE: missing an important story is far worse than showing an extra one. If you are unsure, choose "update", never "drop". Only drop what is clearly off the beat.
 
+ABOUT FAIRGAMBLING (use this to judge and score):
+- A watchdog, not an affiliate site. Readers are crypto casino players (Stake, Roobet, Shuffle, Rainbet, BC.Game, Rollbit, Gamdom, Duel and the rest). The edge is on-chain data: checking what operators claim.
+- Biggest stories: hacks and drains, frozen withdrawals, casinos vanishing, police and regulators acting against crypto casinos or their owners, leaked documents (the Curacao files), licensing (Curacao, Anjouan), player money disputes at named casinos, and enforcement against people who promote gambling or prediction markets.
+- Prediction markets (Kalshi, Polymarket) are covered as mainstream finance and regulation, never as crypto casinos. A real legal step (ruling, ban, arrests, charges) matters; routine filings matter less.
+- Streamer gambling drama is low unless there is a business, legal or data angle. Land-based local busts, lottery winners and sports results are low or off the beat.
+- A story is worth more when FairGambling can add its own data or research to it, and when it is new: a follow-up with a real new step counts, a repeat of old news does not.
+
+SCORE (0-100), be strict and use the whole range:
+- 90-100: breaking for FairGambling right now (a hack or drain at a casino or prediction market; arrests, raids or seizures at a crypto casino or of its promoters; a top crypto casino banned, blocked or shut).
+- 70-89: a strong story to write today (regulator or court action against a gambling brand, leaks, players unpaid at a named casino, a prediction market ruling or ban taking effect).
+- 50-69: worth a look or a follow-up line.
+- 30-49: background the journalist may want to know.
+- below 30: off the beat.
+
 Each run you get numbered items found by automatic checks: news searches in many languages, gambling trade outlets, block explorers watching casino wallets, a hack database, casino websites going up and down, licence registers, BitcoinTalk and Telegram. Each item shows its kind and what the rule-based filter thought. The filter is crude, so judge for yourself, except that you never hide on-chain, wallet, site or licence facts (the code keeps those anyway).
 
 For every item decide "keep":
@@ -2552,7 +2566,7 @@ How to judge:
 
 For every item also write:
 - "topic": one of hack (hacks, drains, exploits, stolen funds), down (a casino or betting site offline, seized, in maintenance, withdrawals frozen), onchain (wallet and contract moves), police (raids, arrests, charges, seizures), court (lawsuits, rulings, injunctions), regulation (laws, regulators, licences, bans, tax), business (deals, results, launches, people), players (complaints, unpaid winnings, scams against players), forum, other.
-- "line": one plain-English sentence, at most 110 characters, that a busy person understands at once. Translate anything not in English. Start with who did what, then the number, then where: "Czech police raid Betfin office over illegal gambling", "Roobet hot wallet sent $410K USDT to a brand-new wallet (Ethereum)". Use only facts in the item and never guess. Keep amounts short ($110K, $5.3M). No hashtags, emojis, quote marks or clickbait.
+- "line": one plain-English sentence, at most 110 characters, that a busy person understands at once. Translate anything not in English. House style: no em dashes, no colon-then-reveal, no scare quotes, no hype words (shocking, massive, game-changing), attribute allegations in the line ("police say", "per the filing"), keep amounts in the item's currency. Start with who did what, then the number, then where: "Czech police raid Betfin office over illegal gambling", "Roobet hot wallet sent $410K USDT to a brand-new wallet (Ethereum)". Use only facts in the item and never guess. Keep amounts short ($110K, $5.3M). No hashtags, emojis, quote marks or clickbait.
 - "why": at most 12 words on why it matters, or why you dropped it.
 - Only for "urgent" items: "summary", two short sentences on what happened and what is known so far, and "details", a list of up to 4 short facts from the item (amounts, wallets, chain, time, who said it, source). Only facts that are in the item.
 - "score": 0 to 100, how much it matters to this watchdog right now.
@@ -2888,9 +2902,12 @@ def when_str(cfg, iso_t):
     return f"{lt.day} {lt:%b %H:%M}"
 
 
-def digest_item(cfg, s, slugs, since=None, week=False):
+def digest_item(cfg, s, slugs, since=None, week=False, rank=None):
     head, meta, link = disp(s, 150)
     icon = TOPIC_ICON[topic(s)]
+    num = f"<b>{rank}.</b> " if rank else ""
+    sc = s.get("ai_score")
+    badge = f" <code>{sc}</code>" if sc is not None else ""
     tags = []
     if since and parse_iso(s["first"]) > since:
         tags.append("🆕")
@@ -2910,28 +2927,59 @@ def digest_item(cfg, s, slugs, since=None, week=False):
     srcs = f"+{s['sources'] - 1} more source{'s' if s['sources'] > 2 else ''}" if s.get("sources", 1) > 1 and not s.get("also") else ""
     sub = " · ".join(x for x in [date, meta, srcs, more_note(s)] if x)
     arrow = f' <a href="{esc(link)}">↗</a>' if link else ""
-    return (f"{icon} <b>{esc(head)}</b>" + (" " + " ".join(tags) if tags else "")
-            + f"\n      <i>{esc(sub)}</i>{arrow}")
+    why = f"\n      {esc(cut(s['why'], 110))}" if s.get("why") and sc is not None and sc >= 50 else ""
+    return (f"{num}{icon} <b>{esc(head)}</b>{badge}" + (" " + " ".join(tags) if tags else "")
+            + f"\n      <i>{esc(sub)}</i>{arrow}" + why)
 
 
 def ai_digest_summary(cfg, http, top48, week):
     key = os.environ.get("ANTHROPIC_API_KEY")
     acfg = cfg.get("ai", {}) or {}
-    if not key or acfg.get("enabled", True) is False or not (top48 or week):
+    if not key or acfg.get("enabled", True) is False:
         return ""
-    system = ("You write the summary at the top of a news digest for a journalist at FairGambling, a watchdog covering "
-              "crypto casinos, online gambling and prediction markets. Write at most 3 short sentences (60 words) in plain "
-              "English: the most important development first, then anything else worth a look. Use only facts from the "
-              "list. No hype, no em dashes, no lists, no headline-style fragments. If nothing stands out, say so in one sentence.")
+    if not (top48 or week):
+        return "Quiet window: nothing new cleared the bar."
+    system = ("You write the summary at the top of a news digest for a journalist at FairGambling, an independent watchdog "
+              "for crypto casino players that checks operators against on-chain data and also covers online gambling "
+              "regulation and prediction markets (as finance, not casinos). Write at most 3 sentences (70 words) in plain, "
+              "professional English: the most important development for FairGambling first, then what else is worth a "
+              "look, and say which item looks like a story FairGambling should write if one does. Use only facts from the "
+              "list and attribute allegations. No hype, no em dashes, no colon reveals, no lists, no headline fragments. "
+              "If nothing stands out, say so in one sentence.")
     user = ("Last 48 hours, most important first:\n" + "\n".join("- " + disp(s, 200)[0] for s in top48[:10])
             + "\n\nStill developing this week:\n" + ("\n".join("- " + disp(s, 200)[0] for s in week[:5]) or "- none"))
     try:
         txt = ai_call_text(http, key, acfg, system, user, 300)
         txt = re.sub(r"\s*[—–]\s*", ", ", txt)
-        return cut(txt, 420) if txt and not NON_LATIN.search(txt) else ""
+        return cut(txt, 480) if txt else "⚠️ AI summary came back empty"
     except Exception as e:
-        log(f"ai summary: {type(e).__name__}")
-        return ""
+        log(f"aisummary: {type(e).__name__}")
+        code = getattr(getattr(e, "response", None), "status_code", "")
+        return f"⚠️ AI summary unavailable ({type(e).__name__} {code})".strip()
+
+
+def ai_backfill(cfg, http, state, t, limit=100):
+    """Stories from this week that the AI never judged (stored while it was failing): judge them now,
+    before a digest, so they are not hidden. Each story is tried once."""
+    if not ai_on():
+        return
+    week = dt.timedelta(days=(cfg.get("digest", {}) or {}).get("keep_days", 7))
+    cands = [s for s in state.get("stories", []) if not s.get("ai_keep") and not s.get("backfilled")
+             and s["check"] not in HARD_CHECKS and not s.get("minor") and t - parse_iso(s["first"]) <= week]
+    cands = sorted(cands, key=lambda s: s["first"], reverse=True)[:limit]
+    if not cands:
+        return
+    items = [{"key": s["key"], "check": s["check"], "level": s["level"], "text": s["text"],
+              "urgent": bool(s.get("urgent")), "minor": False} for s in cands]
+    ai_review(cfg, http, items, state)
+    for s, it in zip(cands, items):
+        if "ai_pending" in it:
+            continue  # the AI failed: try again before the next digest
+        s["backfilled"] = True
+        for f in ("line", "ai_keep", "ai_score", "why", "topic", "summary", "details"):
+            if it.get(f) is not None:
+                s[f] = it[f]
+        s["urgent"], s["minor"] = it["urgent"], it.get("minor", False)
 
 
 def format_digest(cfg, state, http, t):
@@ -2967,12 +3015,13 @@ def format_digest(cfg, state, http, t):
 
     blocks = [f"🛰 <b>FairGambling radar</b> · {lt:%a} {lt.day} {lt:%b, %H:%M}" + (f"\n\n{esc(summary)}" if summary else "")]
     if recent:
-        blocks.append(f"🔥 <b>LAST 48 HOURS</b>\n\n" + "\n\n".join(digest_item(cfg, s, slugs, since) for s in recent[:n48]))
+        blocks.append(f"🔥 <b>LAST 48 HOURS</b>, ranked · <code>score</code> = AI relevance 0-100\n\n"
+                      + "\n\n".join(digest_item(cfg, s, slugs, since, rank=i) for i, s in enumerate(recent[:n48], 1)))
     else:
         blocks.append("🔥 <b>LAST 48 HOURS</b>\nNothing that clears the bar.")
     if week:
         blocks.append(f"📅 <b>EARLIER THIS WEEK</b>, still developing or big\n\n"
-                      + "\n\n".join(digest_item(cfg, s, slugs, week=True) for s in week[:n7]))
+                      + "\n\n".join(digest_item(cfg, s, slugs, week=True, rank=i) for i, s in enumerate(week[:n7], 1)))
 
     # footer: one line of counts for everything routine since the last digest, plus any warnings
     win = [s for s in state.get("stories", []) if parse_iso(s["first"]) > since]
@@ -3007,6 +3056,7 @@ def format_digest(cfg, state, http, t):
         tail += ("\n" if tail else "") + "\n".join(f"⚠️ {esc(w)}" for w in dict.fromkeys(warn))
     if tail:
         blocks.append(tail)
+    print(f"digest: {min(len(recent), n48)} recent, {min(len(week), n7)} week, summary {'ok' if summary and not summary.startswith('⚠') else 'missing'}")
     return "\n\n".join(blocks)
 
 
@@ -3097,6 +3147,7 @@ def deliver(cfg, state, http, alerts, t, dry):
     slot = digest_due(cfg, state, t)
     manual = os.environ.get("RADAR_FORCE_DIGEST") == "1"  # "Run workflow" clicked on GitHub
     if slot or manual:
+        ai_backfill(cfg, http, state, t)
         out.append((format_digest(cfg, state, http, t), "digest", dcfg.get("silent", False)))
         if slot:  # a manual digest does not use up the scheduled one
             state["digest_slot"] = slot
