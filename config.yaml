@@ -153,7 +153,8 @@ outlets:
   max_age_hours: 48
   trigger_words: [hack, hacked, exploit, exploited, drained, drain, stolen, breach, attacker, frozen, freeze, seized,
                   withdrawals, insolvent, exit scam, rug pull, arrested, raid, charged, indicted, lawsuit, sued, fined,
-                  banned, blocked, license revoked, licence revoked, shut down, offline, outage, bankrupt, investigation]
+                  banned, blocked, license revoked, licence revoked, shut down, offline, outage, bankrupt, investigation,
+                  convicted, guilty, verdict, jury, sentenced, fraud, ruling, settlement, plea]
 
 # ================================================================ news
 # Each run takes the next batch of queries; every query comes round every few hours.
