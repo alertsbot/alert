@@ -2948,9 +2948,14 @@ def ai_digest_summary(cfg, http, top48, week):
               "If nothing stands out, say so in one sentence.")
     user = ("Last 48 hours, most important first:\n" + "\n".join("- " + disp(s, 200)[0] for s in top48[:10])
             + "\n\nStill developing this week:\n" + ("\n".join("- " + disp(s, 200)[0] for s in week[:5]) or "- none"))
+    tool = {"name": "write_summary", "description": "The digest summary.",
+            "input_schema": {"type": "object", "required": ["summary"],
+                             "properties": {"summary": {"type": "string"}}}}
     try:
-        txt = ai_call_text(http, key, acfg, system, user, 300)
-        txt = re.sub(r"\s*[—–]\s*", ", ", txt)
+        got = ai_call_tool(http, key, acfg, system, user, tool, max_tokens=600)
+        txt = re.sub(r"\s*[—–]\s*", ", ", str(got.get("summary") or "")).strip()
+        if not txt:
+            print("digest: summary empty")
         return cut(txt, 480) if txt else "⚠️ AI summary came back empty"
     except Exception as e:
         log(f"aisummary: {type(e).__name__}")
@@ -3013,14 +3018,14 @@ def format_digest(cfg, state, http, t):
     slugs = fg_index(cfg, http, state, t)
     summary = ai_digest_summary(cfg, http, recent, week)
 
-    blocks = [f"🛰 <b>FairGambling radar</b> · {lt:%a} {lt.day} {lt:%b, %H:%M}" + (f"\n\n{esc(summary)}" if summary else "")]
+    blocks = [f"🛰 <b>FairGambling radar</b> · {lt:%a} {lt.day} {lt:%b, %H:%M}" + (f"\n\n📝 <b>Summary</b>\n{esc(summary)}" if summary else "")]
     if recent:
-        blocks.append(f"🔥 <b>LAST 48 HOURS</b>, ranked · <code>score</code> = AI relevance 0-100\n\n"
+        blocks.append(f"━━━━━━━━━━━━━━━━━━\n🔥 <b>LAST 48 HOURS</b>\n<i>New stories, ranked. The number after each headline is its relevance score (0-100).</i>\n\n"
                       + "\n\n".join(digest_item(cfg, s, slugs, since, rank=i) for i, s in enumerate(recent[:n48], 1)))
     else:
-        blocks.append("🔥 <b>LAST 48 HOURS</b>\nNothing that clears the bar.")
+        blocks.append("━━━━━━━━━━━━━━━━━━\n🔥 <b>LAST 48 HOURS</b>\nNothing that clears the bar.")
     if week:
-        blocks.append(f"📅 <b>EARLIER THIS WEEK</b>, still developing or big\n\n"
+        blocks.append(f"━━━━━━━━━━━━━━━━━━\n📅 <b>EARLIER THIS WEEK</b>\n<i>Older stories (2 to 7 days) that got new coverage or are big. Not new today.</i>\n\n"
                       + "\n\n".join(digest_item(cfg, s, slugs, week=True, rank=i) for i, s in enumerate(week[:n7], 1)))
 
     # footer: one line of counts for everything routine since the last digest, plus any warnings
@@ -3055,7 +3060,7 @@ def format_digest(cfg, state, http, t):
     if warn:
         tail += ("\n" if tail else "") + "\n".join(f"⚠️ {esc(w)}" for w in dict.fromkeys(warn))
     if tail:
-        blocks.append(tail)
+        blocks.append("━━━━━━━━━━━━━━━━━━\n" + tail)
     print(f"digest: {min(len(recent), n48)} recent, {min(len(week), n7)} week, summary {'ok' if summary and not summary.startswith('⚠') else 'missing'}")
     return "\n\n".join(blocks)
 
