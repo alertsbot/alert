@@ -3488,13 +3488,39 @@ def ai_rerank(cfg, http, state, cands, slugs):
             return ai_call_tool(http, key, acfg, system, "Candidates:\n" + "\n".join(g), RERANK_TOOL, max_tokens=4000), None
         except Exception as e:
             return None, e
+    # every group is judged twice; where the two answers differ by more than 5 points a third
+    # answer decides (median), so one odd answer can never move a story far
     got, errs = {"items": []}, []
-    with ThreadPoolExecutor(4) as ex:
-        for res, e in ex.map(one, groups):
+    votes = {}
+    with ThreadPoolExecutor(6) as ex:
+        for res, e in ex.map(one, groups + groups):
             if res is None:
                 errs.append(e)
-            else:
-                got["items"] += res.get("items", [])
+                continue
+            for d in res.get("items", []):
+                try:
+                    votes.setdefault(int(d["id"]), []).append(d)
+                except (KeyError, TypeError, ValueError):
+                    pass
+    fg_of = lambda i: bool(slugs and 0 < i <= len(cands) and on_fg(cands[i - 1], slugs))
+    third = [i for i, v in votes.items() if len(v) >= 2 and None not in (fact_score(v[0], fg_of(i)), fact_score(v[1], fg_of(i)))
+             and abs(fact_score(v[0], fg_of(i)) - fact_score(v[1], fg_of(i))) > 5]
+    if third:
+        g = old_rows + [rows[i - 1] for i in third]
+        res, e = one(g)
+        for d in (res or {}).get("items", []):
+            try:
+                if int(d["id"]) in third:
+                    votes[int(d["id"])].append(d)
+            except (KeyError, TypeError, ValueError):
+                pass
+    for i, v in votes.items():
+        scored = sorted((fact_score(d, fg_of(i)), n) for n, d in enumerate(v) if fact_score(d, fg_of(i)) is not None)
+        if not scored:
+            continue
+        pick = v[scored[(len(scored) - 1) // 2][1]]  # the median answer (lower middle for two)
+        got["items"].append(pick)
+    RERANK_STATS["votes_split"] = len(third)
     for e in errs[:1]:
         code = getattr(getattr(e, "response", None), "status_code", "")
         try:
@@ -3504,8 +3530,9 @@ def ai_rerank(cfg, http, state, cands, slugs):
         log(f"airerank: {type(e).__name__} {code} {msg}".strip())
     if not got["items"]:
         return
+    split = RERANK_STATS.get("votes_split", 0)
     RERANK_STATS.clear()
-    RERANK_STATS.update(returned=len(got.get("items", [])), keys=sorted(got.keys()),
+    RERANK_STATS.update(votes_split=split, returned=len(got.get("items", [])), keys=sorted(got.keys()),
                         events=sorted({str(d.get("event")) for d in got.get("items", [])})[:12],
                         subjects=sorted({str(d.get("subject")) for d in got.get("items", [])})[:8])
     for d in got.get("items", []):
@@ -3856,7 +3883,7 @@ def selftest(cfg, state, http, n=40):
     near = sum(1 for x, y in both if abs(x - y) <= 5)
     worst = max(abs(x - y) for x, y in both)
     print(f"selftest: {len(both)} stories scored twice | identical {same} ({100 * same // len(both)}%) | "
-          f"within 5 points {near} ({100 * near // len(both)}%) | largest gap {worst} | cost ${ai_run_cost(cfg.get('ai', {}) or {}):.4f}")
+          f"within 5 points {near} ({100 * near // len(both)}%) | largest gap {worst} | of {len(pool)} | cost ${ai_run_cost(cfg.get('ai', {}) or {}):.4f}")
 
 
 def save_state(path, state):
