@@ -2259,7 +2259,7 @@ def add_to_stories(state, items, t, keep_hours=48):
             continue
         st = {"check": sig[0], "sig": sorted(sig[1]), "text": it["text"], "key": it["key"], "urgent": it["urgent"], "minor": it.get("minor", False),
               "level": it["level"], "first": iso(t), "last": iso(t), "sources": 1}
-        for f in ("line", "ai_keep", "ai_score", "why", "also", "topic", "summary", "details", "foreign", "ai_failed", "rubric"):
+        for f in ("line", "ai_keep", "ai_score", "why", "also", "topic", "summary", "details", "foreign", "ai_failed", "rubric", "facts"):
             if it.get(f) is not None:
                 st[f] = it[f]
         stories.append(st)
@@ -2874,6 +2874,7 @@ FACT_NEW = {"new": 5, "follow_up": 0, "repeat": -25}
 FACTS_GUIDE = """Do not invent a score. Answer these fixed questions for each item; the score is computed from your answers, so answer them the same way every time for the same kind of story.
 - event: money_lost (hack, drain, exit scam, insolvency, casino-wide frozen withdrawals) | criminal (arrest, detention, raid, charges, conviction, sentence) | probe_opened (police, prosecutor or regulator opens or reopens an investigation, no arrests yet) | operator_fault (operator admits or is shown to have rigged odds, wrong RTP, biased game; refunds or payouts for it) | regulator_action (block, ban, fine, licence suspended or revoked) | market_exit (a brand leaves or stops serving a country or state) | lawsuit (civil suit, state or attorney general sues, or a company sues a regulator) | exposé (media, leak or data reveals hidden owners, deposits or wrongdoing) | business (sponsorship, partnership, funding, acquisition, launch, hiring) | law_policy (new law, bill, tax, rule proposal, policy debate) | big_win | data (statistics, reports, market figures) | complaint (players or forum users say a casino won't pay or is a scam) | other
 - subject: big_brand (Stake, Stake.us, Easygo, Roobet, Shuffle, Rainbet, Rollbit, BC.Game, Gamdom, Duel, Duelbits, MetaWin, Yeet, Kick, 1xBet, Cloudbet, BetFury, Bitcasino, Sportsbet.io, Winna, Razed, Thunderpick) | prediction_market (Polymarket, Kalshi or prediction markets in general) | known_online (another named online or crypto casino or sportsbook) | online_general (online or crypto gambling with no named brand) | sports_or_landbased (match fixing, football or sports betting scandals, land-based casinos, slot halls, local betting rings with no online brand) | not_gambling
+- Borderline cases, answer them this way every time: any named casino, sportsbook, betting or lottery site that operates online is known_online, never not_gambling. not_gambling only when nothing in the item involves gambling, betting or prediction markets. Police, prosecutors or courts acting against a person or company is criminal, never other. A government or regulator blocking, banning, fining or licensing is regulator_action, never business. Use other only when no category fits at all.
 - scale: major only for losses or deposits of $10M or more, 50 or more people arrested, or a whole country losing access to a big brand; minor for a single small case, small sums or a local matter; otherwise normal
 - novelty: new (first report of this event) | follow_up (a real new step in a known story: charges after arrests, a verdict, a reopened case) | repeat (another outlet re-reporting an event already in the list or already known, with no new fact)
 - story: 3 to 6 lowercase words naming the event: place or brand plus what happened, for example "turkey polymarket promoter arrests". Use the same words for every item about the same event."""
@@ -2990,7 +2991,7 @@ def ai_call_text(http, key, acfg, system, user, max_tokens=600):
     return "".join(c.get("text", "") for c in r.json().get("content", []) if c.get("type") == "text").strip()
 
 
-RUBRIC = "3"  # bump when the scoring rules change: stories from the last week are re-scored before the next digest
+RUBRIC = "4"  # bump when the scoring rules change: stories from the last week are re-scored before the next digest
 COMPLAINT_RE = re.compile(r"won'?t (pay|release)|refus\w* (to )?(pay|release)|not paying|withdraw\w* (delay|stuck|pending|blocked|refused)|"
                           r"(closed|locked|frozen|blocked) (my |their )?account|kyc|confiscat|complain|scam thread|bitcointalk", re.I)
 BIG_COMPLAINT_RE = re.compile(r"\$\s?\d+(\.\d+)?\s?(m|million|b|billion)\b|all (users|players|withdrawals)|"
@@ -3503,7 +3504,7 @@ def ai_rerank(cfg, http, state, cands, slugs):
                 except (KeyError, TypeError, ValueError):
                     pass
     fg_of = lambda i: bool(slugs and 0 < i <= len(cands) and on_fg(cands[i - 1], slugs))
-    third = [i for i, v in votes.items() if len(v) >= 2 and None not in (fact_score(v[0], fg_of(i)), fact_score(v[1], fg_of(i)))
+    third = [i for i, v in votes.items() if len(v) >= 2 and not (0 < i <= len(cands) and cands[i - 1].get("facts")) and None not in (fact_score(v[0], fg_of(i)), fact_score(v[1], fg_of(i)))
              and abs(fact_score(v[0], fg_of(i)) - fact_score(v[1], fg_of(i))) > 5]
     if third:
         g = old_rows + [rows[i - 1] for i in third]
@@ -3515,6 +3516,9 @@ def ai_rerank(cfg, http, state, cands, slugs):
             except (KeyError, TypeError, ValueError):
                 pass
     for i, v in votes.items():
+        f0 = cands[i - 1].get("facts") if 0 < i <= len(cands) else None
+        if f0 and len(v) < 3:
+            v = v + [dict(f0, id=i, story=v[0].get("story"))]  # the check-time answer is the third vote
         scored = sorted((fact_score(d, fg_of(i)), n) for n, d in enumerate(v) if fact_score(d, fg_of(i)) is not None)
         if not scored:
             continue
