@@ -1,17 +1,29 @@
 name: radar
 
+# One job keeps the radar running: a check cycle every 5 minutes for about 55 minutes,
+# then it saves its state and starts the next job. The hourly schedule is only a safety
+# net that restarts the chain if a job ever dies (a waiting run replaces any older one).
 on:
   schedule:
-    - cron: "*/10 * * * *"   # every 10 minutes (public repo: free and unlimited)
-  workflow_dispatch:          # run by hand from the Actions tab: sends a digest right away
+    - cron: "7 * * * *"
+  workflow_dispatch:          # run by hand from the Actions tab
     inputs:
       digest:
         description: "Send a digest now"
         type: boolean
         default: true
+      minutes:
+        description: "How long this job keeps running before it hands over (minutes)"
+        type: number
+        default: 55
+      selftest:
+        description: "Only test that the AI scores the same stories the same way twice"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+  actions: write   # lets the job start the next one
 
 concurrency:
   group: radar
@@ -20,10 +32,20 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 9
+    timeout-minutes: 75
+    env:
+      RADAR_QUIET: "1"   # logs show counts only, never names, addresses or alert text
+      RADAR_STATE_KEY: ${{ secrets.RADAR_STATE_KEY }}   # encrypts the saved state
+      TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      RADAR_PRIVATE_YAML: ${{ secrets.RADAR_PRIVATE_YAML }}
+      RADAR_WALLETS_CSV: ${{ secrets.RADAR_WALLETS_CSV }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+      RADAR_PROXIES: ${{ secrets.RADAR_PROXIES }}   # optional: proxies for news searches
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: pip
@@ -35,21 +57,34 @@ jobs:
           path: state.json
           key: radar-state-${{ github.run_id }}
           restore-keys: radar-state-
+      - name: Self-test
+        if: github.event_name == 'workflow_dispatch' && inputs.selftest
+        run: python radar.py --selftest
       - name: Run radar
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.selftest) }}
         env:
-          RADAR_QUIET: "1"   # logs show counts only, never names, addresses or alert text
-          RADAR_STATE_KEY: ${{ secrets.RADAR_STATE_KEY }}   # encrypts the saved state
-          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          RADAR_PRIVATE_YAML: ${{ secrets.RADAR_PRIVATE_YAML }}
-          RADAR_WALLETS_CSV: ${{ secrets.RADAR_WALLETS_CSV }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}   # AI check, ranking and digest summary
-          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}   # optional: also post to a Slack channel
-          RADAR_FORCE_DIGEST: ${{ github.event_name == 'workflow_dispatch' && inputs.digest && '1' || '' }}
-        run: python radar.py
+          FIRST_DIGEST: ${{ github.event_name == 'workflow_dispatch' && inputs.digest && '1' || '' }}
+          MINUTES: ${{ inputs.minutes || 55 }}
+        run: |
+          end=$((SECONDS + MINUTES*60))
+          n=0
+          while [ $SECONDS -lt $end ]; do
+            start=$SECONDS
+            n=$((n+1))
+            if [ $n -eq 1 ]; then export RADAR_FORCE_DIGEST="$FIRST_DIGEST"; else export RADAR_FORCE_DIGEST=""; fi
+            echo "cycle $n"
+            timeout 280 python radar.py --budget 170 || echo "cycle $n failed ($?)"
+            left=$(( 300 - (SECONDS - start) ))
+            if [ $left -gt 0 ] && [ $((SECONDS + left)) -lt $end ]; then sleep $left; fi
+          done
       - name: Save state
         if: always()
         uses: actions/cache/save@v4
         with:
           path: state.json
           key: radar-state-${{ github.run_id }}
+      - name: Start the next job
+        if: ${{ !cancelled() && !(github.event_name == 'workflow_dispatch' && inputs.selftest) }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run radar.yml --ref ${{ github.ref_name }} -f digest=false -f selftest=false -f minutes=55

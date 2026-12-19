@@ -1,6 +1,6 @@
 # Casino radar settings. Edit freely; the next run picks up changes.
 
-run_budget_seconds: 300  # public repo, every 10 min. Private repo: 30 (and schedule every 30 min)
+run_budget_seconds: 170  # seconds of checks per 5-minute cycle (the workflow passes --budget too)
 
 # ================================================================ telegram
 # Urgent alerts: one message each, with sound. Everything else: one silent roundup
@@ -161,7 +161,16 @@ outlets:
 # "brand" queries: brand names next to trigger words (HIGH).
 # "queries": generic local searches without brands (LOW unless a brand or hot word appears).
 news:
-  queries_per_run: 360      # rotation searches per run (on top of the every-run searches below)
+  queries_per_run: 120      # Google rotation searches per cycle (on top of the every-cycle searches below)
+  google_gap_s: 1.2         # seconds between Google searches on one connection (bursts get blocked)
+  google_rest_s: 240        # a blocked connection rests this long; proxies in RADAR_PROXIES carry on
+  engines:                  # big names also searched on these every cycle (no Google limits)
+    gdelt: true             # worldwide news index, all languages, updated every 15 minutes
+    gdelt_per_query: 10
+    gdelt_minutes: 120
+    gdelt_gap_s: 5.5
+    bing: true
+    bing_markets: [en-US, en-GB, en-AU, en-IN]
   # BIG NAMES: no keyword filter. Every fresh headline that names one goes to the AI, which decides.
   # Searched every run in the core editions, and in every other edition in rotation (each edition every 1 to 2 runs).
   big_brands: [Stake.com, Stake casino, Stake.us, Easygo, Roobet, Shuffle.com, Rainbet, Rollbit, BC.Game, Gamdom,

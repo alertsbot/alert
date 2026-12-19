@@ -17,6 +17,7 @@ Alerts go to Telegram. Low-priority items go into a morning digest.
 import argparse
 import datetime as dt
 import hashlib
+import email.utils
 import html
 import json
 import os
@@ -106,9 +107,39 @@ class Http:
         self.s.mount("https://", a)
         self.s.mount("http://", a)
 
-    def get(self, url, **kw):
+    HOST_LIMIT = {"blockscout.com": 3, "explorer.etherlink.com": 2, "api.etherscan.io": 4, "apilist.tronscanapi.com": 3,
+                  "api.trongrid.io": 4, "api.gdeltproject.org": 1}
+    _sems, _sem_lock = {}, threading.Lock()
+
+    def _sem(self, url):
+        host = urllib.parse.urlparse(url).netloc
+        key = next((h for h in self.HOST_LIMIT if host == h or host.endswith("." + h)), None)
+        if not key:
+            return None
+        with self._sem_lock:
+            if key not in self._sems:
+                self._sems[key] = threading.Semaphore(self.HOST_LIMIT[key])
+            return self._sems[key]
+
+    def get(self, url, retry=True, **kw):
+        """GET with a per-host limit on parallel requests for APIs that throttle, and one polite
+        retry after a 429 or 503 (waiting for Retry-After, at most 4 seconds)."""
         kw.setdefault("timeout", TIMEOUT)
-        return self.s.get(url, **kw)
+        sem = self._sem(url)
+        for attempt in range(2 if retry else 1):
+            if sem:
+                with sem:
+                    r = self.s.get(url, **kw)
+            else:
+                r = self.s.get(url, **kw)
+            if r.status_code not in (429, 503) or not retry or attempt:
+                return r
+            try:
+                wait = min(4.0, float(r.headers.get("Retry-After", 1.5)))
+            except ValueError:
+                wait = 1.5
+            time.sleep(wait)
+        return r
 
     def json(self, url, **kw):
         r = self.get(url, **kw)
@@ -145,6 +176,7 @@ class Alert:
 
 
 QUIET = os.environ.get("RADAR_QUIET") == "1"
+DEADLINE = [time.time() + float(os.environ.get("RADAR_DEADLINE_S", "250"))]  # no new AI calls after this
 ERRORS = {}
 
 
@@ -154,6 +186,9 @@ def log(*a):
     msg = " ".join(str(x) for x in a)
     if QUIET:
         k = msg.split(":")[0].split(" ")[0]
+        m = re.search(r"\b([45]\d\d)\b|(Timeout|ConnectionError|SSLError|JSONDecodeError|ChunkedEncodingError|rate limited)", msg)
+        if m and k not in ("newslimit",):
+            k += "/" + (m.group(1) or m.group(2).replace(" ", "_"))
         with LOCK:
             ERRORS[k] = ERRORS.get(k, 0) + 1
     else:
@@ -852,10 +887,68 @@ def check_registers(cfg, state, http, t, budget=None):
 
 
 # ---------------------------------------------------------------- news
-def gnews(http, query, lang, country, ceid=None):
+class Lanes:
+    """Ways out to the internet for searches that get rate limited: the runner's own address
+    plus any proxies in RADAR_PROXIES (comma separated http://user:pass@host:port). Each lane is
+    paced, and a lane that gets a 429 rests while the others carry on."""
+
+    def __init__(self, gap=1.2, rest=240):
+        px = [p.strip() for p in os.environ.get("RADAR_PROXIES", "").split(",") if p.strip()]
+        self.lanes = [None] + px
+        self.gap, self.rest = gap, rest
+        self.next_at = {i: 0.0 for i in range(len(self.lanes))}
+        self.blocked = {}
+        self.lock = threading.Lock()
+        self.i = 0
+
+    def take(self):
+        """Wait for a free lane; None when every lane is resting."""
+        while True:
+            with self.lock:
+                now_t = time.time()
+                live = [i for i in range(len(self.lanes)) if self.blocked.get(i, 0) <= now_t]
+                if not live:
+                    return None
+                i = min(live, key=lambda j: self.next_at[j])
+                wait = self.next_at[i] - now_t
+                if wait <= 0:
+                    self.next_at[i] = now_t + self.gap
+                    return i
+            time.sleep(min(wait, 1.0))
+
+    def block(self, i):
+        with self.lock:
+            self.blocked[i] = time.time() + self.rest
+
+    def proxies(self, i):
+        p = self.lanes[i]
+        return {"http": p, "https": p} if p else None
+
+
+LANES = None
+
+
+def gnews(http, query, lang, country, ceid=None, lanes=None):
     q = urllib.parse.quote(query + " when:2d")
     ceid = ceid or f"{country}:{lang.split('-')[0]}"
-    r = http.get(f"https://news.google.com/rss/search?q={q}&hl={lang}&gl={country}&ceid={ceid}")
+    url = f"https://news.google.com/rss/search?q={q}&hl={lang}&gl={country}&ceid={ceid}"
+    if lanes is None:
+        r = http.get(url, retry=False)
+    else:
+        while True:
+            i = lanes.take()
+            if i is None:
+                raise RuntimeError("rate limited")
+            try:
+                r = http.get(url, retry=False, proxies=lanes.proxies(i))
+            except requests.exceptions.ProxyError:
+                lanes.block(i)
+                continue
+            if r.status_code in (429, 503):
+                lanes.block(i)
+                log("newslane: rate limited")
+                continue
+            break
     if r.status_code in (429, 503):
         raise RuntimeError("rate limited")
     r.raise_for_status()
@@ -870,6 +963,110 @@ def gnews(http, query, lang, country, ceid=None):
         out.append({"title": g("title"), "link": g("link"), "date": g("pubDate"), "source": g("source"),
                     "source_url": su.group(1) if su else ""})
     return out
+
+
+GDELT_LANG = {"english": "en", "spanish": "es", "portuguese": "pt", "german": "de", "french": "fr", "italian": "it",
+              "dutch": "nl", "turkish": "tr", "russian": "ru", "polish": "pl", "czech": "cs", "slovak": "sk",
+              "swedish": "sv", "finnish": "fi", "danish": "da", "norwegian": "no", "japanese": "ja", "korean": "ko",
+              "chinese": "zh", "thai": "th", "vietnamese": "vi", "indonesian": "id", "malay": "ms", "tagalog": "tl",
+              "hungarian": "hu", "romanian": "ro", "greek": "el", "hebrew": "he", "arabic": "ar", "ukrainian": "uk",
+              "hindi": "hi", "bulgarian": "bg", "croatian": "hr", "serbian": "sr"}
+
+
+def gdelt(http, names, minutes=90):
+    """GDELT indexes news sites worldwide every 15 minutes, in every language, without the
+    Google rate limits. One search covers all countries."""
+    q = "(" + " OR ".join(f'"{n}"' if (" " in n or "." in n) else n for n in names) + ")"
+    url = ("https://api.gdeltproject.org/api/v2/doc/doc?query=" + urllib.parse.quote(q) +
+           f"&mode=artlist&maxrecords=250&timespan={max(15, minutes)}min&format=json&sort=datedesc")
+    r = http.get(url, timeout=20)
+    if r.status_code == 429:
+        raise RuntimeError("rate limited")
+    r.raise_for_status()
+    try:
+        arts = r.json().get("articles") or []
+    except ValueError:
+        return []  # GDELT answers plain text for queries it rejects
+    out = []
+    for a in arts:
+        try:
+            d = dt.datetime.strptime(a.get("seendate", ""), "%Y%m%dT%H%M%SZ").replace(tzinfo=dt.timezone.utc)
+        except ValueError:
+            continue
+        out.append({"title": html.unescape(a.get("title") or "").strip(), "link": a.get("url") or "",
+                    "date": email.utils.format_datetime(d), "source": a.get("domain") or "",
+                    "source_url": "https://" + (a.get("domain") or ""),
+                    "lang": GDELT_LANG.get((a.get("language") or "").lower(), "")})
+    return out
+
+
+def bing_news(http, query, mkt="en-US"):
+    """Bing News RSS: a second search engine, often minutes ahead of Google News for wire stories."""
+    url = f"https://www.bing.com/news/search?q={urllib.parse.quote(query)}&format=RSS&qft=sortbydate%3d%221%22&setmkt={mkt}"
+    r = http.get(url, timeout=12)
+    if r.status_code == 429:
+        raise RuntimeError("rate limited")
+    r.raise_for_status()
+    out = []
+    for m in re.finditer(r"<item>(.*?)</item>", r.text, re.S):
+        it = m.group(1)
+
+        def g(tag):
+            mm = re.search(rf"<{tag}[^>]*>(.*?)</{tag}>", it, re.S)
+            return html.unescape(mm.group(1)).strip() if mm else ""
+        link = g("link")
+        u = urllib.parse.parse_qs(urllib.parse.urlparse(link).query).get("url")
+        link = u[0] if u else link
+        src = g("News:Source")
+        out.append({"title": g("title") + (" - " + src if src else ""), "link": link, "date": g("pubDate"), "source": src,
+                    "source_url": "https://" + urllib.parse.urlparse(link).netloc})
+    return out
+
+
+def extra_engines(cfg, http, state, eds, budget=None):
+    """Big names on GDELT (worldwide, all languages) and Bing News, every run.
+    Returns results in the same shape as the Google searches."""
+    ncfg = cfg.get("news", {})
+    names = ncfg.get("big_brands", [])
+    res = []
+    lang_ed = {}
+    for i, ed in enumerate(eds):
+        lang_ed.setdefault(ed["lang"].split("-")[0], i)
+    us = lang_ed.get("en", 0)
+    ecfg = ncfg.get("engines", {}) or {}
+    if ecfg.get("gdelt", True):
+        size = ecfg.get("gdelt_per_query", 10)
+        for k in range(0, len(names), size):
+            if budget and not budget.ok(25):
+                break
+            try:
+                items = gdelt(http, names[k:k + size], ecfg.get("gdelt_minutes", 120))
+                for it in items:
+                    if it["source"]:
+                        it["title"] += " - " + it["source"]
+                    res.append(((lang_ed.get(it.pop("lang", ""), us), "gdelt", "big"), [it]))
+            except Exception as ex:
+                log(f"gdelt: {ex}")
+            time.sleep(ecfg.get("gdelt_gap_s", 5.5))  # GDELT asks for one request every 5 seconds
+    if ecfg.get("bing", True):
+        mkts = ecfg.get("bing_markets", ["en-US", "en-GB", "en-AU", "en-IN"])
+        size = ncfg.get("big_per_query", 6)
+        jobs = [(m, " OR ".join(f'"{n}"' for n in names[k:k + size])) for m in mkts for k in range(0, len(names), size)]
+
+        def one(job):
+            m, q = job
+            if budget and not budget.ok(15):
+                return job, []
+            try:
+                return job, bing_news(http, q, m)
+            except Exception as ex:
+                log(f"bing: {ex}")
+                return job, []
+        with ThreadPoolExecutor(4) as ex:
+            for (m, q), items in ex.map(one, jobs):
+                e = next((i for i, ed in enumerate(eds) if ed.get("lang") == m), us)
+                res.append(((e, q, "big"), items))
+    return res
 
 
 def news_jobs(ncfg, extra_brands=()):
@@ -935,6 +1132,7 @@ def check_news(cfg, state, http, t, budget=None):
     hot = re.compile("|".join(re.escape(b.lower()) for b in ncfg.get("brands", []) + ncfg.get("hot_words", [])), re.I)
     topic_re_news = outlet_terms(cfg)[2]
     stop = threading.Event()
+    lanes = Lanes(ncfg.get("google_gap_s", 1.2), ncfg.get("google_rest_s", 240))
 
     def run(job):
         e, q, kind = job
@@ -942,7 +1140,7 @@ def check_news(cfg, state, http, t, budget=None):
             return job, []
         ed = eds[e]
         try:
-            return job, gnews(http, q, ed["lang"], ed["country"], ed.get("ceid"))
+            return job, gnews(http, q, ed["lang"], ed["country"], ed.get("ceid"), lanes)
         except Exception as ex:
             if "rate limited" in str(ex):
                 stop.set()
@@ -958,8 +1156,17 @@ def check_news(cfg, state, http, t, budget=None):
             done.add(id(job))
         return out
 
-    with ThreadPoolExecutor(ncfg.get("threads", 4)) as ex:
-        results = list(ex.map(run_mark, batch))
+    with ThreadPoolExecutor(2) as pool:
+        extra = pool.submit(extra_engines, cfg, http, state, eds, budget)
+        with ThreadPoolExecutor(ncfg.get("threads", 4)) as ex:
+            results = list(ex.map(run_mark, batch))
+        try:
+            more = extra.result()
+        except Exception as ex2:
+            log(f"engines: {type(ex2).__name__}")
+            more = []
+    print(f"news engines: {sum(len(i) for _, i in more)} items from GDELT and Bing")
+    results += more
     # searches skipped by a rate limit or the time budget are not lost: the rotation restarts at the first one
     skipped = next((i for i, j in enumerate(rot) if id(j) not in done), None)
     if skipped is not None and jobs:
@@ -2183,7 +2390,7 @@ def translate_items(http, state, items, limit=80):
     for it in items:
         if it["check"] not in ("news", "outlets", "telegram", "forum"):
             continue
-        if done >= limit:
+        if done >= limit or time.time() > DEADLINE[0] - 40:
             it["foreign"] = not news_parts(it["text"])[0].isascii()
             continue
         head, meta, link = news_parts(it["text"])
@@ -2832,31 +3039,45 @@ def ai_review(cfg, http, items, state=None):
     # Small batches through a tool with a schema: the answer is always valid JSON and never cut off
     # mid-way (the old single 80-item call ran out of tokens and failed with JSONDecodeError).
     size = acfg.get("batch_size", 20)
-    verdicts, failed = [], []
-    for start in range(0, len(rows), size):
+    verdicts, failed, deferred = [], [], []
+    errs = []
+
+    def judge(start):
+        if time.time() > DEADLINE[0]:
+            return start, None, "late"
         chunk = rows[start:start + size]
-        got = None
+        err = None
         for attempt in range(2):
             try:
-                got = ai_call_tool(http, key, acfg, system, head + "\n".join(chunk), AI_TOOL)
-                break
+                return start, ai_call_tool(http, key, acfg, system, head + "\n".join(chunk), AI_TOOL), None
             except Exception as e:
                 err = e
                 time.sleep(2)
-        if got is None:
-            failed.extend(batch[start:start + size])
-            code = getattr(getattr(err, "response", None), "status_code", "")
-            if state is not None:
-                state["ai_error"] = {401: "API key not accepted", 403: "API key not allowed",
-                                     429: "rate limit or no credit left", 400: "request refused (check credit)"}.get(
-                                         code, f"{type(err).__name__} {code}".strip())
-            try:
-                msg = err.response.json().get("error", {}).get("message", "")[:160]
-            except Exception:
-                msg = ""
-            log(f"ai: batch failed ({type(err).__name__} {code} {msg})")
-            continue
-        verdicts.extend(got.get("items", []))
+        return start, None, err
+
+    with ThreadPoolExecutor(acfg.get("parallel", 4)) as ex:
+        for start, got, err in ex.map(judge, range(0, len(rows), size)):
+            if got is not None:
+                verdicts.extend(got.get("items", []))
+            elif err == "late":
+                deferred.extend(batch[start:start + size])  # out of time this cycle: judged next cycle
+            else:
+                failed.extend(batch[start:start + size])
+                errs.append(err)
+    if errs:
+        err = errs[-1]
+        code = getattr(getattr(err, "response", None), "status_code", "")
+        if state is not None:
+            state["ai_error"] = {401: "API key not accepted", 403: "API key not allowed",
+                                 429: "rate limit or no credit left", 400: "request refused (check credit)"}.get(
+                                     code, f"{type(err).__name__} {code}".strip())
+        try:
+            msg = err.response.json().get("error", {}).get("message", "")[:160]
+        except Exception:
+            msg = ""
+        log(f"ai: batch failed ({type(err).__name__} {code} {msg})")
+    for it in deferred:
+        it["ai_pending"] = it.get("ai_pending", 0)
     for it in failed:
         it["ai_pending"] = it.get("ai_pending", 0) + 1  # deliver() holds these for the next run
     if not verdicts:
@@ -3580,6 +3801,34 @@ def load_state(path):
         return {}
 
 
+def selftest(cfg, state, http, n=40):
+    """Consistency check for the ranking: the same stories are scored twice from scratch.
+    Prints counts only (the repo is public)."""
+    import copy
+    pool = [s for s in state.get("stories", []) if s["check"] in ("news", "outlets", "telegram", "forum")][-n:]
+    if not pool:
+        print("selftest: no stories in state yet")
+        return
+    runs = []
+    for _ in range(2):
+        c = copy.deepcopy(pool)
+        for s in c:
+            for f in ("dscore", "dwhy", "ddup", "dfix", "dstory", "dfix_r"):
+                s.pop(f, None)
+        ai_rerank(cfg, http, state, c, None)
+        runs.append(c)
+    a, b = runs
+    both = [(x.get("dscore"), y.get("dscore")) for x, y in zip(a, b) if x.get("dscore") is not None and y.get("dscore") is not None]
+    if not both:
+        print(f"selftest: AI returned nothing ({state.get('ai_error')})")
+        return
+    same = sum(1 for x, y in both if x == y)
+    near = sum(1 for x, y in both if abs(x - y) <= 5)
+    worst = max(abs(x - y) for x, y in both)
+    print(f"selftest: {len(both)} stories scored twice | identical {same} ({100 * same // len(both)}%) | "
+          f"within 5 points {near} ({100 * near // len(both)}%) | largest gap {worst} | cost ${ai_run_cost(cfg.get('ai', {}) or {}):.4f}")
+
+
 def save_state(path, state):
     raw = json.dumps(state, separators=(",", ":")).encode()
     f = _fernet()
@@ -3755,10 +4004,14 @@ def main():
     ap.add_argument("--only", help="comma list of checks to run")
     ap.add_argument("--dry", action="store_true", help="print instead of sending")
     ap.add_argument("--budget", type=float, default=None, help="seconds for all checks (default from config)")
+    ap.add_argument("--selftest", action="store_true", help="score the latest stories twice and report how often they agree")
     args = ap.parse_args()
     cfg = merge_private(yaml.safe_load(open(args.config, encoding="utf-8")))
     state = load_state(args.state)
     http, t = Http(), now()
+    if args.selftest:
+        selftest(cfg, state, http)
+        return
     budget = Budget(args.budget or cfg.get("run_budget_seconds", 38))
     names = args.only.split(",") if args.only else list(CHECKS)
     alerts = []
