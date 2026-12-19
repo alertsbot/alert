@@ -87,4 +87,4 @@ jobs:
         if: ${{ !cancelled() && !(github.event_name == 'workflow_dispatch' && inputs.selftest) }}
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh workflow run radar.yml --ref ${{ github.ref_name }} -f digest=false -f selftest=false -f minutes=55
+        run: gh api -X POST repos/${{ github.repository }}/actions/workflows/radar.yml/dispatches -f ref=${{ github.ref_name }} -f 'inputs[digest]=false' -f 'inputs[selftest]=false' -f 'inputs[minutes]=55'
