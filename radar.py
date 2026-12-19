@@ -3456,6 +3456,9 @@ RERANK_TOOL = {"name": "rank", "description": "A score for every candidate, each
                        "same_as": {"type": ["integer", "null"]}}}}}}}
 
 
+RERANK_STATS = {}
+
+
 def ai_rerank(cfg, http, state, cands, slugs):
     """One calibrated scoring pass over the digest candidates, each judged on its own against fixed anchors.
     Sets s['dscore'] (digest score) and s['dwhy']; falls back to the per-item score."""
@@ -3483,6 +3486,10 @@ def ai_rerank(cfg, http, state, cands, slugs):
             msg = ""
         log(f"airerank: {type(e).__name__} {code} {msg}".strip())
         return
+    RERANK_STATS.clear()
+    RERANK_STATS.update(returned=len(got.get("items", [])), keys=sorted(got.keys()),
+                        events=sorted({str(d.get("event")) for d in got.get("items", [])})[:12],
+                        subjects=sorted({str(d.get("subject")) for d in got.get("items", [])})[:8])
     for d in got.get("items", []):
         try:
             s = cands[int(d["id"]) - 1]
@@ -3825,7 +3832,7 @@ def selftest(cfg, state, http, n=40):
     a, b = runs
     both = [(x.get("dscore"), y.get("dscore")) for x, y in zip(a, b) if x.get("dscore") is not None and y.get("dscore") is not None]
     if not both:
-        print(f"selftest: AI returned nothing for {len(pool)} stories (errors: {ERRORS})")
+        print(f"selftest: AI returned nothing for {len(pool)} stories (errors: {ERRORS}, answer: {RERANK_STATS})")
         return
     same = sum(1 for x, y in both if x == y)
     near = sum(1 for x, y in both if abs(x - y) <= 5)
