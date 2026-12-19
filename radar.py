@@ -2579,27 +2579,15 @@ ABOUT FAIRGAMBLING (use this to judge and score):
 - Big names come first. Tier 1: Stake (and Stake.us), Roobet, Shuffle, Rainbet, Rollbit, BC.Game, Gamdom, Duel, Duelbits, MetaWin, Yeet, Kick, Polymarket, Kalshi. The same event at a tier 1 brand scores 10 to 20 points higher than at a small or unknown casino. A small casino only ranks high for a hack, an exit scam or police action.
 - What makes news (in this order): money lost or stolen (hacks, drains, bankroll gone, casino vanishing); police, prosecutors and courts acting against crypto casinos, their owners or promoters; regulators blocking, banning or fining a brand; a casino admitting its games paid less than advertised, or paying players back; leaked documents and data about operators; ownership, licences (Curacao, Anjouan) and big deals or sponsorships of tier 1 brands; prediction market rulings, bans and arrests.
 - What is NOT news, however it is worded:
-  * single players or forum threads saying a casino won't pay, is delaying a withdrawal, closed their account or asked for KYC. This happens every day at every casino. Score it 15 to 35 and keep "report", unless it is huge (over $1M), hits many players at once with the operator confirming it, comes with a casino-wide halt or the site going offline, or a regulator or court is involved.
+  * single players or forum threads saying a casino won't pay, is delaying a withdrawal, closed their account or asked for KYC. This happens every day at every casino. Its event is complaint; keep "report", unless it is huge (over $1M), hits many players at once with the operator confirming it, comes with a casino-wide halt or the site going offline, or a regulator or court is involved.
   * routine casino wallet moves, small sites going down, freeze batches with no casino named
   * streamer drama with no business, legal or data angle; land-based local busts; lottery winners; sports results, odds and tips; affiliate "best casino" lists
   * general crypto hacks and market news with no gambling link
 - A follow-up only counts with a real new step (charges, a ruling, money moving, a statement). Repeats of old news score low.
 - Never invent an angle. Judge the item for what it says, not for what FairGambling might do with it.
 
-CALIBRATION, from stories FairGambling actually published (score them like this):
-- 95: "Nine crypto casinos offline as $5.3M bankroll drained" (hack)
-- 92: "Czech police charge 15 over Betfin crypto casino"
-- 90: "Turkish court holds nine for promoting Polymarket"
-- 88: "Stake says Limbo paid below 99% RTP for six years"
-- 85: "Swedish prosecutor opens investigation into Rainbet", "Australia orders ISPs to block Duel"
-- 80: "Stake.us stops taking new players", "Utah sues Stake.us", "Rainbet leak shows UK players and weak safety checks"
-- 75: "BC.Game pays $1.9M after biased shuffle found in video poker", "Rollbit plans $10M payout over Plinko house edge", "Ex-UFC fighters charged with fixing fights for bettors"
-- 70: "Polymarket sues Utah over its markets", "California sues to shut down Kalshi's sports markets", "Stake player wins CA$80M on one spin"
-- 65: "Gamdom becomes AC Milan's casino partner", "Leicester ends BC.Game shirt deal", "Stake signs Anthony Joshua"
-- 55: "Kalshi seeks funding at $65B valuation", "Brazil extends betting ban for 60 days"
-- 30: "BitcoinTalk users say BC.GAME won't release their funds" (everyday complaint)
-- 25: "Police seize slot machines in a local raid", "Small Anjouan casino site is down"
-- 10: "Chainalysis: crypto hacks top $10B in 2026", "NY AG settles with AT&T", match previews and betting tips
+SCORING
+{facts}
 
 Recent FairGambling headlines (what we cover and how often; a story we already wrote only scores high again with a real new step):
 {fg_recent}
@@ -2648,7 +2636,7 @@ For every item also write:
 - "line": one plain-English sentence, at most 110 characters, that a busy person understands at once. Translate anything not in English. House style: no em dashes, no colon-then-reveal, no scare quotes, no hype words (shocking, massive, game-changing), attribute allegations in the line ("police say", "per the filing"), keep amounts in the item's currency. Start with who did what, then the number, then where: "Czech police raid Betfin office over illegal gambling", "Roobet hot wallet sent $410K USDT to a brand-new wallet (Ethereum)". Use only facts in the item and never guess. Keep amounts short ($110K, $5.3M). No hashtags, emojis, quote marks or clickbait.
 - "why": at most 12 words on why it matters, or why you dropped it.
 - Only for "urgent" items: "summary", two short sentences on what happened and what is known so far, and "details", a list of up to 4 short facts from the item (amounts, wallets, chain, time, who said it, source). Only facts that are in the item.
-- "score": 0 to 100, how much it matters to this watchdog right now.
+- event, subject, scale, novelty, story: the fixed questions under SCORING.
 
 Call the judge tool once, with one entry for every numbered item."""
 
@@ -2658,18 +2646,72 @@ NEVER_DROP_RE = re.compile(r"hack|exploit|drain|stolen|theft|raid|arrest|detain|
                            r"licen[cs]e (revoked|suspended|cancel)|shut ?down|banned|blocked", re.I)
 
 
+# ---- scoring: the AI only answers fixed questions; the score is computed from the answers ----
+FACT_PROPS = {
+    "event": {"type": "string", "enum": ["money_lost", "criminal", "probe_opened", "operator_fault", "regulator_action",
+                                         "market_exit", "lawsuit", "exposé", "business", "law_policy", "big_win",
+                                         "data", "complaint", "other"]},
+    "subject": {"type": "string", "enum": ["big_brand", "prediction_market", "known_online", "online_general",
+                                           "sports_or_landbased", "not_gambling"]},
+    "scale": {"type": "string", "enum": ["major", "normal", "minor"]},
+    "novelty": {"type": "string", "enum": ["new", "follow_up", "repeat"]},
+    "story": {"type": "string"},
+}
+FACT_BASE = {"money_lost": 82, "criminal": 75, "probe_opened": 65, "operator_fault": 64, "regulator_action": 58,
+             "market_exit": 62, "lawsuit": 58, "exposé": 55, "business": 45, "law_policy": 42, "big_win": 40,
+             "data": 25, "complaint": 20, "other": 20}
+FACT_SUBJ = {"big_brand": 15, "prediction_market": 10, "known_online": 5, "online_general": 0,
+             "sports_or_landbased": -30, "not_gambling": -40}
+FACT_SCALE = {"major": 5, "normal": 0, "minor": -8}
+FACT_NEW = {"new": 5, "follow_up": 0, "repeat": -25}
+FACTS_GUIDE = """Do not invent a score. Answer these fixed questions for each item; the score is computed from your answers, so answer them the same way every time for the same kind of story.
+- event: money_lost (hack, drain, exit scam, insolvency, casino-wide frozen withdrawals) | criminal (arrest, detention, raid, charges, conviction, sentence) | probe_opened (police, prosecutor or regulator opens or reopens an investigation, no arrests yet) | operator_fault (operator admits or is shown to have rigged odds, wrong RTP, biased game; refunds or payouts for it) | regulator_action (block, ban, fine, licence suspended or revoked) | market_exit (a brand leaves or stops serving a country or state) | lawsuit (civil suit, state or attorney general sues, or a company sues a regulator) | exposé (media, leak or data reveals hidden owners, deposits or wrongdoing) | business (sponsorship, partnership, funding, acquisition, launch, hiring) | law_policy (new law, bill, tax, rule proposal, policy debate) | big_win | data (statistics, reports, market figures) | complaint (players or forum users say a casino won't pay or is a scam) | other
+- subject: big_brand (Stake, Stake.us, Easygo, Roobet, Shuffle, Rainbet, Rollbit, BC.Game, Gamdom, Duel, Duelbits, MetaWin, Yeet, Kick, 1xBet, Cloudbet, BetFury, Bitcasino, Sportsbet.io, Winna, Razed, Thunderpick) | prediction_market (Polymarket, Kalshi or prediction markets in general) | known_online (another named online or crypto casino or sportsbook) | online_general (online or crypto gambling with no named brand) | sports_or_landbased (match fixing, football or sports betting scandals, land-based casinos, slot halls, local betting rings with no online brand) | not_gambling
+- scale: major only for losses or deposits of $10M or more, 50 or more people arrested, or a whole country losing access to a big brand; minor for a single small case, small sums or a local matter; otherwise normal
+- novelty: new (first report of this event) | follow_up (a real new step in a known story: charges after arrests, a verdict, a reopened case) | repeat (another outlet re-reporting an event already in the list or already known, with no new fact)
+- story: 3 to 6 lowercase words naming the event: place or brand plus what happened, for example "turkey polymarket promoter arrests". Use the same words for every item about the same event."""
+
+
+def fact_score(d, on_fg=False):
+    """Score from the AI's answers. None when the answers are missing or not valid."""
+    ev, sj = d.get("event"), d.get("subject")
+    if ev not in FACT_BASE or sj not in FACT_SUBJ:
+        return None
+    nv = d.get("novelty") if d.get("novelty") in FACT_NEW else "new"
+    sc = FACT_BASE[ev] + FACT_SUBJ[sj] + FACT_SCALE.get(d.get("scale"), 0) + FACT_NEW[nv]
+    if on_fg:
+        sc = min(sc, 15) if nv == "repeat" else (sc - 5 if nv == "follow_up" else sc - 10)
+    return max(0, min(100, sc))
+
+
+STORY_STOP = {"the", "and", "over", "for", "with", "court", "police", "new", "case"}
+
+
+def story_words(k):
+    out = set()
+    for w in re.findall(r"[a-z0-9]+", (k or "").lower()):
+        if len(w) > 2 and w not in STORY_STOP:
+            out.add(re.sub(r"(ies|es|s)$", "", w) if len(w) > 4 else w)
+    return out
+
+
+def same_event(a, b):
+    wa, wb = story_words(a), story_words(b)
+    return len(wa & wb) >= 2 and len(wa & wb) / min(len(wa), len(wb)) >= 0.6
+
+
 AI_TOOL = {
     "name": "judge",
     "description": "Your verdict on every numbered item.",
     "input_schema": {"type": "object", "required": ["items"], "properties": {"items": {"type": "array", "items": {
-        "type": "object", "required": ["id", "keep", "topic", "line", "score"],
+        "type": "object", "required": ["id", "keep", "topic", "line", "event", "subject", "scale", "novelty", "story"],
         "properties": {
             "id": {"type": "integer"},
             "keep": {"type": "string", "enum": ["urgent", "update", "report", "drop"]},
             "topic": {"type": "string", "enum": ["hack", "down", "onchain", "police", "court", "regulation",
                                                   "business", "players", "forum", "other"]},
             "line": {"type": "string"}, "why": {"type": "string"},
-            "score": {"type": "integer"},
+            **FACT_PROPS,
             "summary": {"type": "string"},
             "details": {"type": "array", "items": {"type": "string"}},
             "same_as": {"type": ["integer", "null"]}}}}}}}
@@ -2717,7 +2759,7 @@ def _system(text):
 
 def ai_call_tool(http, key, acfg, system, user, tool, max_tokens=None):
     body = {"model": acfg.get("model", "claude-haiku-5-5"), "max_tokens": max_tokens or acfg.get("max_tokens", 8000),
-            "temperature": 0, "system": _system(system), "messages": [{"role": "user", "content": user}],
+            "system": _system(system), "messages": [{"role": "user", "content": user}],
             "tools": [tool], "tool_choice": {"type": "tool", "name": tool["name"]}}
     r = http.post("https://api.anthropic.com/v1/messages", json=body, timeout=90,
                   headers={"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"})
@@ -2739,7 +2781,7 @@ def ai_call_text(http, key, acfg, system, user, max_tokens=600):
     return "".join(c.get("text", "") for c in r.json().get("content", []) if c.get("type") == "text").strip()
 
 
-RUBRIC = "2"  # bump when the scoring rules change: stories from the last week are re-scored before the next digest
+RUBRIC = "3"  # bump when the scoring rules change: stories from the last week are re-scored before the next digest
 COMPLAINT_RE = re.compile(r"won'?t (pay|release)|refus\w* (to )?(pay|release)|not paying|withdraw\w* (delay|stuck|pending|blocked|refused)|"
                           r"(closed|locked|frozen|blocked) (my |their )?account|kyc|confiscat|complain|scam thread|bitcointalk", re.I)
 BIG_COMPLAINT_RE = re.compile(r"\$\s?\d+(\.\d+)?\s?(m|million|b|billion)\b|all (users|players|withdrawals)|"
@@ -2786,7 +2828,7 @@ def ai_review(cfg, http, items, state=None):
         rows.append(f"{i}. [{kind}] (filter: {rule}) {cut(plain(it['text']), 420)}")
     head = "Ongoing stories (last 3 days):\n" + ("\n".join(ongoing) or "- none") + "\n\nNew items:\n"
     fg_recent = "\n".join("- " + x for x in ((state or {}).get("fg_index", {}).get("recent") or [])[:40]) or "- (not loaded yet)"
-    system = AI_SYSTEM.format(brands=brands, fg_recent=fg_recent)
+    system = AI_SYSTEM.replace("{facts}", FACTS_GUIDE).format(brands=brands, fg_recent=fg_recent)
     # Small batches through a tool with a schema: the answer is always valid JSON and never cut off
     # mid-way (the old single 80-item call ran out of tokens and failed with JSONDecodeError).
     size = acfg.get("batch_size", 20)
@@ -2808,7 +2850,11 @@ def ai_review(cfg, http, items, state=None):
                 state["ai_error"] = {401: "API key not accepted", 403: "API key not allowed",
                                      429: "rate limit or no credit left", 400: "request refused (check credit)"}.get(
                                          code, f"{type(err).__name__} {code}".strip())
-            log(f"ai: batch failed ({type(err).__name__})")
+            try:
+                msg = err.response.json().get("error", {}).get("message", "")[:160]
+            except Exception:
+                msg = ""
+            log(f"ai: batch failed ({type(err).__name__} {code} {msg})")
             continue
         verdicts.extend(got.get("items", []))
     for it in failed:
@@ -2841,10 +2887,15 @@ def ai_review(cfg, http, items, state=None):
             it["summary"] = cut(str(d["summary"]), 300)
         if isinstance(d.get("details"), list):
             it["details"] = [cut(str(v), 160) for v in d["details"][:4] if v and not NON_LATIN.search(str(v))]
-        try:
-            it["ai_score"] = max(0, min(100, int(d.get("score") or 0)))
-        except (TypeError, ValueError):
-            pass
+        fs = fact_score(d)
+        if fs is not None:
+            it["ai_score"] = fs
+            it["facts"] = {k: d.get(k) for k in ("event", "subject", "scale", "novelty", "story")}
+        else:
+            try:
+                it["ai_score"] = max(0, min(100, int(d.get("score") or 0)))
+            except (TypeError, ValueError):
+                pass
         head = news_parts(it["text"])[0] + " " + (it.get("line") or "")
         if keep in ("report", "drop") and NEVER_DROP_RE.search(head) and not SPORT_EXTRA.search(head):
             # rail: hack/police/freeze words on an online, crypto or watched-brand story stay in the update;
@@ -3163,20 +3214,15 @@ def ai_backfill(cfg, http, state, t, limit=160):
 
 RERANK_SYSTEM = """You are the editor scoring stories for a FairGambling news digest. FairGambling is a watchdog for crypto casino players that checks operators against on-chain data and documents; it also covers online gambling enforcement and prediction markets (as finance, not casinos).
 
-Score each story on its own merits, from 0 to 100, for how much it matters to FairGambling. Do not compare the stories with each other and do not force a spread: two stories can have the same score, and a batch can be all low. Use the exact number that fits (for example 37, 64, 88), not round numbers by habit.
+Judge each story on its own, by what happened, not by how dramatic the headline is.
 
-How to score:
-- Big names first: Stake, Stake.us, Roobet, Shuffle, Rainbet, Rollbit, BC.Game, Gamdom, Duel, Duelbits, MetaWin, Yeet, Kick, Polymarket, Kalshi. The same event at an unknown casino is worth 20 to 40 points less.
-- Money lost or stolen, police or prosecutors acting against a crypto casino, its owners or promoters, and regulators banning a big brand score highest. Local land-based betting busts, everyday player complaints, unknown sites going offline and repeats score low.
-- A story marked [ALREADY ON FAIRGAMBLING] loses 5 to 15 points unless the item shows a real new step (then score it normally). It keeps its weight: a government blocking a big brand is still a big story.
-- Accusations from players or forum threads (a casino "refusing to release funds", "won't pay", "scam") are not news by themselves: 15 to 30, unless the item shows over $1M, a casino-wide freeze, or a regulator, court or police involved.
-- Judge by what happened, not by how dramatic the headline is.
+{facts}
 
-Use the anchors literally: when a story is the same kind of event as an anchor, give it that anchor's score, within 3 points either way.
-Anchors (score like these): hack drains $5.3M casino bankroll 95; Czech police charge 15 over Betfin 92; Turkey detains people for promoting Polymarket and other prediction markets 90; soldier convicted over Polymarket bets on the Maduro raid 88; Stake says Limbo paid below advertised RTP 88; Swedish prosecutor opens Rainbet case 85; authorities scrutinise Rainbet over billions in deposits and a hidden owner 80; Utah sues Stake.us 80; Australia moves to block Duel 76; BC.Game pays $1.9M after biased shuffle 75; Polymarket sues Utah 70; Gamdom AC Milan deal 65; Kalshi funding round 55; local illegal betting ring busted with no online or crypto brand 40; forum users say BC.Game won't release their funds 25; local slot machine raid 25; unknown casino site offline 15; general crypto hack statistics 10.
-- If the item has no clear link to gambling, casinos, betting or prediction markets (a general bitcoin theft case, a crypto market story), score it below 20.
+Answer guides from stories we know: "$5.3M drained from nine crypto casinos" money_lost/known_online/normal; "Czech police charge 15 over Betfin" criminal/known_online; "Turkey detains Polymarket promoters" criminal/prediction_market/normal; "soldier convicted over Polymarket Maduro bets" criminal/prediction_market; "Stake says Limbo paid below advertised RTP" operator_fault/big_brand; "Swedish prosecutor opens Rainbet case" probe_opened/big_brand; "Rainbet faces scrutiny over billions in deposits and a hidden owner" exposé/big_brand/major; "Utah sues Stake.us" lawsuit/big_brand; "Australia moves to block Duel" regulator_action/big_brand; "Stake scales back US operations" market_exit/big_brand; "Gamdom AC Milan deal" business/big_brand; "Kalshi funding round" business/prediction_market; "Turkish police detain football official over illegal betting" criminal/sports_or_landbased; "forum users say BC.Game won't release funds" complaint/big_brand; "crypto hack statistics" data/not_gambling.
+- A story marked [ALREADY ON FAIRGAMBLING] is a repeat unless the item shows a real new step.
+- If the item has no clear link to gambling, casinos, betting or prediction markets (a general bitcoin theft case, a crypto market story), subject is not_gambling.
 - If two candidates are the same story (same event, different outlets or days), give the less informative one "same_as" with the id of the better one.
-- Items marked [SCORED n: keep] were scored in an earlier digest. Do not change them; they are listed so new items stay consistent with them and so you can mark a new item as same_as one of them. A new item about the same kind of event as a scored one gets a score within 3 points of it.
+- Items marked [SCORED n: keep] were scored in an earlier digest. Do not change them; they are listed so new items stay consistent with them and so you can mark a new item as same_as one of them. A new item about the same event as a scored one gets novelty repeat (or follow_up if it adds a real new step) and the same story words.
 - "why": at most 12 words, plain English, no em dashes. Say why the story matters to a reader. Never mention anchors, scores or this scoring.
 
 Recent FairGambling headlines:
@@ -3184,8 +3230,8 @@ Recent FairGambling headlines:
 
 RERANK_TOOL = {"name": "rank", "description": "A score for every candidate, each judged on its own.",
                "input_schema": {"type": "object", "required": ["items"], "properties": {"items": {"type": "array", "items": {
-                   "type": "object", "required": ["id", "score"], "properties": {
-                       "id": {"type": "integer"}, "score": {"type": "integer"}, "why": {"type": "string"},
+                   "type": "object", "required": ["id", "event", "subject", "scale", "novelty", "story"], "properties": {
+                       "id": {"type": "integer"}, **FACT_PROPS, "why": {"type": "string"},
                        "same_as": {"type": ["integer", "null"]}}}}}}}
 
 
@@ -3206,7 +3252,7 @@ def ai_rerank(cfg, http, state, cands, slugs):
         fixed = f" [SCORED {s['dscore']}: keep]" if s.get("dscore") is not None else ""
         rows.append(f"{i}. ({when_str(cfg, s['first'])}; {meta or s['check']}){flag}{fixed} {head}")
     try:
-        got = ai_call_tool(http, key, acfg, RERANK_SYSTEM.format(fg_recent=fg_recent),
+        got = ai_call_tool(http, key, acfg, RERANK_SYSTEM.replace("{facts}", FACTS_GUIDE).format(fg_recent=fg_recent),
                            "Candidates:\n" + "\n".join(rows), RERANK_TOOL, max_tokens=2500)
     except Exception as e:
         log(f"airerank: {type(e).__name__}")
@@ -3215,7 +3261,12 @@ def ai_rerank(cfg, http, state, cands, slugs):
         try:
             s = cands[int(d["id"]) - 1]
             fixed = s.get("dscore") is not None
-            sc = s["dscore"] if fixed else max(0, min(100, int(d["score"])))
+            fs = fact_score(d, bool(slugs and on_fg(s, slugs)))
+            if not fixed and fs is None:
+                continue
+            sc = s["dscore"] if fixed else fs
+            if d.get("story"):
+                s["dstory"] = str(d["story"])[:60]
             head = disp(s, 300)[0]
             if COMPLAINT_RE.search(head) and not BIG_COMPLAINT_RE.search(head):
                 sc = min(sc, 30)  # player accusations are not news on their own
@@ -3232,6 +3283,7 @@ def ai_rerank(cfg, http, state, cands, slugs):
                     s["dwhy"] = cut(re.sub(r"\s*[—–]\s*", ", ", why), 110)
             if not fixed:
                 s["dfix"], s["dfixwhy"], s["dfix_fg"] = sc, s.get("dwhy"), bool(slugs and on_fg(s, slugs))
+                s["dfix_r"], s["dfixstory"] = RUBRIC, s.get("dstory")
         except (KeyError, ValueError, IndexError, TypeError):
             continue
 
@@ -3270,8 +3322,8 @@ def format_digest(cfg, state, http, t):
         for f in ("dscore", "dwhy", "ddup"):
             s.pop(f, None)
         fg_now = bool(slugs and on_fg(s, slugs))
-        if s.get("dfix") is not None and s.get("dfix_fg") == fg_now:
-            s["dscore"], s["dwhy"] = s["dfix"], s.get("dfixwhy")  # a story keeps its first score in every digest
+        if s.get("dfix") is not None and s.get("dfix_fg") == fg_now and s.get("dfix_r") == RUBRIC:
+            s["dscore"], s["dwhy"], s["dstory"] = s["dfix"], s.get("dfixwhy"), s.get("dfixstory")  # same score in every digest
     ai_rerank(cfg, http, state, pr + pw, slugs)
     shown = lambda s: s["dscore"] if s.get("dscore") is not None else (s.get("ai_score") if s.get("ai_score") is not None else 0)
     if any(s.get("dscore") is not None for s in pr + pw):
@@ -3283,6 +3335,14 @@ def format_digest(cfg, state, http, t):
                 src = news_parts(s["text"])[1].split(" · ")[0]
                 if tgt is not None and src and src not in tgt.setdefault("also", []):
                     tgt["also"].append(src)
+        # one entry per event: items whose story words match a higher-scored item are merged into it
+        kept = []
+        for s in sorted([x for x in pr + pw if x.get("dscore") is not None and not x.get("ddup")], key=lambda x: -x["dscore"]):
+            twin = next((k for k in kept if same_event(k.get("dstory"), s.get("dstory"))), None)
+            if twin is not None:
+                s["ddup"] = id(twin)
+            else:
+                kept.append(s)
         keep = lambda s: s.get("dscore") is not None and not s.get("ddup")
         recent = [s for s in pr if keep(s) and s["dscore"] >= dcfg.get("min_score", 40)]
         week = [s for s in pw if keep(s) and s["dscore"] >= dcfg.get("week_min_score", 60)]
