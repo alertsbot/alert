@@ -597,6 +597,13 @@ NOTICE_RE = re.compile(r"(withdrawals? (are |is )?(temporarily )?(paused|suspend
                        r"(we are|we're) (closing|shutting down|ceasing)|ceas(e|ing) (all )?operations|"
                        r"no longer (accept|available)|final withdrawal|account(s)? will be closed|"
                        r"security incident|unauthori[sz]ed access|we (have been|were) (hacked|attacked))", re.I)
+# country blocks: the radar runs from US servers, so "we don't accept players from your country" is about us, not the casino
+GEO_RE = re.compile(r"(from your (country|region|jurisdiction|location)|in your (country|region|jurisdiction|location)|"
+                    r"(restricted|prohibited|excluded) (countr|territor|jurisdiction|region)|"
+                    r"players (from|residing in|located in) (the )?(united states|usa|u\.s\.|us\b)|"
+                    r"(united states|usa|u\.s\.) (players|residents|customers)|"
+                    r"your (country|region|location|ip)( address)? (is|has been) (restricted|blocked|not (supported|allowed|available))|"
+                    r"not (available|accept\w*) (in|from) (your|this) (country|region|jurisdiction|location))", re.I)
 PARKED_RE = re.compile(r"(domain (is )?for sale|buy this domain|parked free|sedo|dan\.com|afternic|"
                        r"this domain (name )?(has expired|is parked)|godaddy\.com/forsale)", re.I)
 
@@ -630,6 +637,8 @@ def classify_site(http, domain):
     if m:
         return "maintenance", f"page says: {title or m.group(0)}"
     n = NOTICE_RE.search(visible[:30000])
+    if n and GEO_RE.search(visible[max(0, n.start() - 300):n.end() + 300]):
+        return "blocked", "country block for our servers"
     if n:
         return "notice", f"page says: \"{n.group(0)}\""
     host = norm_domain(r.url)
@@ -2863,20 +2872,22 @@ FACT_PROPS = {
     "scale": {"type": "string", "enum": ["major", "normal", "minor"]},
     "novelty": {"type": "string", "enum": ["new", "follow_up", "repeat"]},
     "story": {"type": "string"},
+    "fg_covered": {"type": "boolean"},
 }
 FACT_BASE = {"money_lost": 82, "criminal": 75, "probe_opened": 65, "operator_fault": 64, "regulator_action": 58,
              "market_exit": 62, "lawsuit": 58, "exposé": 55, "business": 45, "law_policy": 42, "big_win": 40,
              "data": 25, "complaint": 20, "other": 20}
-FACT_SUBJ = {"big_brand": 15, "prediction_market": 10, "known_online": 5, "online_general": 0,
-             "sports_or_landbased": -30, "not_gambling": -40}
-FACT_SCALE = {"major": 5, "normal": 0, "minor": -8}
+FACT_SUBJ = {"big_brand": 15, "prediction_market": 10, "known_online": 0, "online_general": -25,
+             "sports_or_landbased": -35, "not_gambling": -45}
+FACT_SCALE = {"major": 5, "normal": 0, "minor": -10}
 FACT_NEW = {"new": 5, "follow_up": 0, "repeat": -25}
 FACTS_GUIDE = """Do not invent a score. Answer these fixed questions for each item; the score is computed from your answers, so answer them the same way every time for the same kind of story.
 - event: money_lost (hack, drain, exit scam, insolvency, casino-wide frozen withdrawals) | criminal (arrest, detention, raid, charges, conviction, sentence) | probe_opened (police, prosecutor or regulator opens or reopens an investigation, no arrests yet) | operator_fault (operator admits or is shown to have rigged odds, wrong RTP, biased game; refunds or payouts for it) | regulator_action (block, ban, fine, licence suspended or revoked) | market_exit (a brand leaves or stops serving a country or state) | lawsuit (civil suit, state or attorney general sues, or a company sues a regulator) | exposé (media, leak or data reveals hidden owners, deposits or wrongdoing) | business (sponsorship, partnership, funding, acquisition, launch, hiring) | law_policy (new law, bill, tax, rule proposal, policy debate) | big_win | data (statistics, reports, market figures) | complaint (players or forum users say a casino won't pay or is a scam) | other
-- subject: big_brand (Stake, Stake.us, Easygo, Roobet, Shuffle, Rainbet, Rollbit, BC.Game, Gamdom, Duel, Duelbits, MetaWin, Yeet, Kick, 1xBet, Cloudbet, BetFury, Bitcasino, Sportsbet.io, Winna, Razed, Thunderpick) | prediction_market (Polymarket, Kalshi or prediction markets in general) | known_online (another named online or crypto casino or sportsbook) | online_general (online or crypto gambling with no named brand) | sports_or_landbased (match fixing, football or sports betting scandals, land-based casinos, slot halls, local betting rings with no online brand) | not_gambling
+- subject: big_brand (the brand itself, its owners or staff: Stake, Stake.us, Easygo, Roobet, Shuffle, Rainbet, Rollbit, BC.Game, Gamdom, Duel, Duelbits, MetaWin, Yeet, Kick, 1xBet, Cloudbet, BetFury, Bitcasino, Sportsbet.io, Winna, Razed, Thunderpick) | prediction_market (Polymarket, Kalshi or prediction markets in general) | known_online (another named online or crypto casino or sportsbook; also agents, affiliates or promoters of a big brand, when the brand itself is not the one acting or being targeted) | online_general (online or crypto gambling with no named brand, including police raids on unnamed illegal betting networks, sites or promoters) | sports_or_landbased (match fixing, football or sports betting scandals, land-based casinos, slot halls, local betting rings with no online brand) | not_gambling
 - Borderline cases, answer them this way every time: any named casino, sportsbook, betting or lottery site that operates online is known_online, never not_gambling. not_gambling only when nothing in the item involves gambling, betting or prediction markets. Police, prosecutors or courts acting against a person or company is criminal, never other. A government or regulator blocking, banning, fining or licensing is regulator_action, never business. Use other only when no category fits at all.
 - scale: major only for losses or deposits of $10M or more, 50 or more people arrested, or a whole country losing access to a big brand; minor for a single small case, small sums or a local matter; otherwise normal
 - novelty: new (first report of this event) | follow_up (a real new step in a known story: charges after arrests, a verdict, a reopened case) | repeat (another outlet re-reporting an event already in the list or already known, with no new fact)
+- fg_covered: true when the item reports the same event as one of the Recent FairGambling headlines (even if worded differently, from another outlet or days later), unless it adds a real new step. A late re-report of an event FairGambling already covered is fg_covered true and novelty repeat.
 - story: 3 to 6 lowercase words naming the event: place or brand plus what happened, for example "turkey polymarket promoter arrests". Use the same words for every item about the same event."""
 
 
@@ -2887,6 +2898,8 @@ def fact_score(d, on_fg=False):
         return None
     nv = d.get("novelty") if d.get("novelty") in FACT_NEW else "new"
     sc = FACT_BASE[ev] + FACT_SUBJ[sj] + FACT_SCALE.get(d.get("scale"), 0) + FACT_NEW[nv]
+    if d.get("fg_covered") and nv != "follow_up":
+        on_fg, nv = True, "repeat"
     if on_fg:
         sc = min(sc, 15) if nv == "repeat" else (sc - 5 if nv == "follow_up" else sc - 10)
     return max(0, min(100, sc))
@@ -2991,7 +3004,7 @@ def ai_call_text(http, key, acfg, system, user, max_tokens=600):
     return "".join(c.get("text", "") for c in r.json().get("content", []) if c.get("type") == "text").strip()
 
 
-RUBRIC = "4"  # bump when the scoring rules change: stories from the last week are re-scored before the next digest
+RUBRIC = "5"  # bump when the scoring rules change: stories from the last week are re-scored before the next digest
 COMPLAINT_RE = re.compile(r"won'?t (pay|release)|refus\w* (to )?(pay|release)|not paying|withdraw\w* (delay|stuck|pending|blocked|refused)|"
                           r"(closed|locked|frozen|blocked) (my |their )?account|kyc|confiscat|complain|scam thread|bitcointalk", re.I)
 BIG_COMPLAINT_RE = re.compile(r"\$\s?\d+(\.\d+)?\s?(m|million|b|billion)\b|all (users|players|withdrawals)|"
