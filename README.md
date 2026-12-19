@@ -67,7 +67,7 @@ Everything else (big win payouts, fines, lawsuits, new licences) goes in the upd
 | **sites** | ~105 priority casinos + every Anjouan and Curaçao domain (~4,500), full sweep about every 30 min | maintenance, down, parked, **withdrawals paused / closing / security notice**, or **redirects to a new domain**; several on one licence = licence cluster |
 | **registers** | Anjouan (1,292 licences) every 6h, Curaçao certificates continuously | licence gone, status change, domains dropped, new licence with **copied brands** |
 | **outlets** | **1,270 outlet feeds** in 140 countries + every outlet Google News shows us (learned automatically, up to 8,000) + Reddit + court dockets | casino brand next to a trigger word; security/iGaming/court sources on any gambling story |
-| **news** | Google News in 41 editions, ~470 searches in rotation | brand + local trigger words |
+| **news** | Google News in 41 editions (~640 searches, about 200 every 5 minutes, paced so Google does not block them) + **GDELT** (every news site it indexes worldwide, all languages, updated every 15 min) + **Bing News** in 4 English markets | big names (Stake, Polymarket, Kalshi, Roobet, Rainbet and about 25 more): any fresh headline goes to the AI, no keyword filter. Other brands and general news: brand + local trigger words first |
 | **telegram** | public Telegram channels (casino announcements, ZachXBT, Lookonchain, PeckShield, CertiK, Cyvers, SlowMist and other hack trackers) | casino channel posts maintenance/withdrawal/hack words; tracker posts a gambling story |
 | **forum** | BitcoinTalk scam + gambling boards, every run | new scam thread naming a casino; repeats |
 | **pages** | UKGC, Sweden, ACMA, KSA, ANJ, OFAC, Anjouan, Curaçao press, Czech police, NY AG, CFTC, Europol | new enforcement items |
@@ -89,9 +89,19 @@ The first run only records the current state. Alerts start from the next run.
    | `RADAR_WALLETS_CSV` | the lines of `private_wallets.csv` |
    | `RADAR_STATE_KEY` | any long random sentence (encrypts the radar's memory) |
 4. **Block strangers' workflows**: Settings → Actions → General → "Fork pull request workflows from outside collaborators" → **Require approval for all outside collaborators**. Never approve a pull request from someone else.
-5. **Start**: Actions tab → enable workflows → "radar" → "Run workflow". After that it runs every 10 minutes by itself.
+5. **Start**: Actions tab → enable workflows → "radar" → "Run workflow". After that it keeps itself running: one job runs a check cycle every 5 minutes for 55 minutes, saves its memory and starts the next job. An hourly schedule restarts the chain if a job ever dies.
 
-GitHub pauses scheduled runs on a public repo after 60 days without a commit. Editing any file (adding a wallet or outlet) restarts them; doing that once a month is enough.
+Optional secrets:
+| Secret | What it does |
+|---|---|
+| `SLACK_WEBHOOK_URL` | also posts breaking alerts and digests to a Slack channel |
+| `RADAR_PROXIES` | comma-separated proxies (`http://user:pass@host:port`). Google News limits how fast one address can search; each proxy adds another lane, so more searches finish every cycle. Residential or ISP proxies work best |
+
+## How stories are ranked
+
+The AI never invents a number. For each story it answers fixed questions (what happened, who is involved, how big, new or repeat), and the score comes from a fixed table, so the same kind of story always gets the same score. In the digest every story is judged twice, a third answer settles any disagreement, and once a story is shown its score stays the same in every later digest. Run "radar" by hand with **selftest** ticked to check it: it scores the latest 40 stories twice and reports how often the answers match (92% identical in the last test).
+
+AI spend is tracked from the API's own token counts and shown in every digest footer. Past the monthly budget (`ai.monthly_budget_usd`, default $15) only big-name stories are judged; past 1.3 times the budget the AI pauses until the 1st.
 
 ## Connect your Telegram bot
 

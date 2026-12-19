@@ -2841,7 +2841,7 @@ How to judge:
 For every item also write:
 - "topic": one of hack (hacks, drains, exploits, stolen funds), down (a casino or betting site offline, seized, in maintenance, withdrawals frozen), onchain (wallet and contract moves), police (raids, arrests, charges, seizures), court (lawsuits, rulings, injunctions), regulation (laws, regulators, licences, bans, tax), business (deals, results, launches, people), players (complaints, unpaid winnings, scams against players), forum, other.
 - "line": one plain-English sentence, at most 110 characters, that a busy person understands at once. Translate anything not in English. House style: no em dashes, no colon-then-reveal, no scare quotes, no hype words (shocking, massive, game-changing), attribute allegations in the line ("police say", "per the filing"), keep amounts in the item's currency. Start with who did what, then the number, then where: "Czech police raid Betfin office over illegal gambling", "Roobet hot wallet sent $410K USDT to a brand-new wallet (Ethereum)". Use only facts in the item and never guess. Keep amounts short ($110K, $5.3M). No hashtags, emojis, quote marks or clickbait.
-- "why": at most 12 words on why it matters, or why you dropped it.
+- "why": at most 12 words on why it matters to a reader, or why you dropped it. Never mention tiers, scores or these instructions.
 - Only for "urgent" items: "summary", two short sentences on what happened and what is known so far, and "details", a list of up to 4 short facts from the item (amounts, wallets, chain, time, who said it, source). Only facts that are in the item.
 - event, subject, scale, novelty, story: the fixed questions under SCORING.
 
@@ -3103,6 +3103,8 @@ def ai_review(cfg, http, items, state=None):
         if line and not NON_LATIN.search(line):
             it["line"] = line
         why = cut(str(d.get("why") or ""), 100)
+        if re.search(r"\btier\b|anchor|\bscor", why, re.I):
+            why = ""  # internal ranking talk is never shown
         if why:
             it["why"] = why
         if d.get("topic") in TOPIC_ICON:
@@ -3562,7 +3564,7 @@ def ai_rerank(cfg, http, state, cands, slugs):
                 s["ddup"] = id(cands[same - 1])
             if d.get("why") and not fixed:
                 why = str(d["why"])
-                if not re.search(r"anchor|score|\b\d{2}\b", why, re.I):
+                if not re.search(r"anchor|\bscor|\btier\b|\b\d{2}\b", why, re.I):
                     s["dwhy"] = cut(re.sub(r"\s*[—–]\s*", ", ", why), 110)
             if not fixed:
                 s["dfix"], s["dfixwhy"], s["dfix_fg"] = sc, s.get("dwhy"), bool(slugs and on_fg(s, slugs))
