@@ -3543,6 +3543,7 @@ def ai_rerank(cfg, http, state, cands, slugs):
             if not fixed and fs is None:
                 continue
             sc = s["dscore"] if fixed else fs
+            s["dfacts"] = {k: d.get(k) for k in ("event", "subject", "scale", "novelty")}
             if d.get("story"):
                 s["dstory"] = str(d["story"])[:60]
             head = disp(s, 300)[0]
@@ -3882,6 +3883,13 @@ def selftest(cfg, state, http, n=40):
     same = sum(1 for x, y in both if x == y)
     near = sum(1 for x, y in both if abs(x - y) <= 5)
     worst = max(abs(x - y) for x, y in both)
+    diff = {}
+    for x, y in zip(a, b):
+        for k in ("event", "subject", "scale", "novelty"):
+            u, v = (x.get("dfacts") or {}).get(k), (y.get("dfacts") or {}).get(k)
+            if u and v and u != v:
+                diff[f"{k}:{min(u, v)}/{max(u, v)}"] = diff.get(f"{k}:{min(u, v)}/{max(u, v)}", 0) + 1
+    print(f"selftest: answers that changed between the two passes: {diff}")
     print(f"selftest: {len(both)} stories scored twice | identical {same} ({100 * same // len(both)}%) | "
           f"within 5 points {near} ({100 * near // len(both)}%) | largest gap {worst} | of {len(pool)} | cost ${ai_run_cost(cfg.get('ai', {}) or {}):.4f}")
 
