@@ -3476,7 +3476,12 @@ def ai_rerank(cfg, http, state, cands, slugs):
         got = ai_call_tool(http, key, acfg, RERANK_SYSTEM.replace("{facts}", FACTS_GUIDE).format(fg_recent=fg_recent),
                            "Candidates:\n" + "\n".join(rows), RERANK_TOOL, max_tokens=2500)
     except Exception as e:
-        log(f"airerank: {type(e).__name__}")
+        code = getattr(getattr(e, "response", None), "status_code", "")
+        try:
+            msg = e.response.json().get("error", {}).get("message", "")[:120]
+        except Exception:
+            msg = ""
+        log(f"airerank: {type(e).__name__} {code} {msg}".strip())
         return
     for d in got.get("items", []):
         try:
@@ -3820,7 +3825,7 @@ def selftest(cfg, state, http, n=40):
     a, b = runs
     both = [(x.get("dscore"), y.get("dscore")) for x, y in zip(a, b) if x.get("dscore") is not None and y.get("dscore") is not None]
     if not both:
-        print(f"selftest: AI returned nothing ({state.get('ai_error')})")
+        print(f"selftest: AI returned nothing for {len(pool)} stories (errors: {ERRORS})")
         return
     same = sum(1 for x, y in both if x == y)
     near = sum(1 for x, y in both if abs(x - y) <= 5)
