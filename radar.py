@@ -2972,6 +2972,8 @@ def ai_call_tool(http, key, acfg, system, user, tool, max_tokens=None):
                   headers={"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"})
     r.raise_for_status()
     _track(acfg, r.json())
+    if r.json().get("stop_reason") == "max_tokens":
+        raise ValueError("answer cut off (max_tokens)")
     for c in r.json().get("content", []):
         if c.get("type") == "tool_use":
             return c.get("input") or {}
@@ -3475,16 +3477,32 @@ def ai_rerank(cfg, http, state, cands, slugs):
         flag = " [ALREADY ON FAIRGAMBLING]" if slugs and on_fg(s, slugs) else ""
         fixed = f" [SCORED {s['dscore']}: keep]" if s.get("dscore") is not None else ""
         rows.append(f"{i}. ({when_str(cfg, s['first'])}; {meta or s['check']}){flag}{fixed} {head}")
-    try:
-        got = ai_call_tool(http, key, acfg, RERANK_SYSTEM.replace("{facts}", FACTS_GUIDE).format(fg_recent=fg_recent),
-                           "Candidates:\n" + "\n".join(rows), RERANK_TOOL, max_tokens=2500)
-    except Exception as e:
+    # new items in groups of 15 (answers never get cut off); every group also sees the already-scored ones
+    old_rows = [r for r, s in zip(rows, cands) if s.get("dscore") is not None]
+    new_rows = [r for r, s in zip(rows, cands) if s.get("dscore") is None]
+    groups = [old_rows + new_rows[k:k + 15] for k in range(0, len(new_rows), 15)]
+    system = RERANK_SYSTEM.replace("{facts}", FACTS_GUIDE).format(fg_recent=fg_recent)
+
+    def one(g):
+        try:
+            return ai_call_tool(http, key, acfg, system, "Candidates:\n" + "\n".join(g), RERANK_TOOL, max_tokens=4000), None
+        except Exception as e:
+            return None, e
+    got, errs = {"items": []}, []
+    with ThreadPoolExecutor(4) as ex:
+        for res, e in ex.map(one, groups):
+            if res is None:
+                errs.append(e)
+            else:
+                got["items"] += res.get("items", [])
+    for e in errs[:1]:
         code = getattr(getattr(e, "response", None), "status_code", "")
         try:
             msg = e.response.json().get("error", {}).get("message", "")[:120]
         except Exception:
             msg = ""
         log(f"airerank: {type(e).__name__} {code} {msg}".strip())
+    if not got["items"]:
         return
     RERANK_STATS.clear()
     RERANK_STATS.update(returned=len(got.get("items", [])), keys=sorted(got.keys()),
