@@ -168,7 +168,7 @@ news:
     gdelt: true             # worldwide news index, all languages, updated every 15 minutes
     gdelt_per_query: 10
     gdelt_minutes: 120
-    gdelt_gap_s: 5.5
+    gdelt_gap_s: 7
     bing: true
     bing_markets: [en-US, en-GB, en-AU, en-IN]
   # BIG NAMES: no keyword filter. Every fresh headline that names one goes to the AI, which decides.

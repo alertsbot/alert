@@ -26,7 +26,7 @@ permissions:
   actions: write   # lets the job start the next one
 
 concurrency:
-  group: radar
+  group: ${{ inputs.selftest && 'radar-selftest' || 'radar' }}   # a self-test never waits for, or replaces, the running job
   cancel-in-progress: false
 
 jobs:
@@ -78,7 +78,7 @@ jobs:
             if [ $left -gt 0 ] && [ $((SECONDS + left)) -lt $end ]; then sleep $left; fi
           done
       - name: Save state
-        if: always()
+        if: ${{ always() && !(github.event_name == 'workflow_dispatch' && inputs.selftest) }}
         uses: actions/cache/save@v4
         with:
           path: state.json
