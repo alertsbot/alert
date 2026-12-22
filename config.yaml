@@ -184,6 +184,12 @@ news:
   threads: 8
   brands_per_query: 10
   max_age_hours: 36
+  # Article date check: Google News sometimes re-lists old articles with today's date. Stories scoring
+  # date_check_min_score or more have the date on the article's own page checked; older than date_max_age_days
+  # drops to the bottom, and a story whose date can't be confirmed can't ring as BREAKING (digest only).
+  date_check_min_score: 60
+  date_max_age_days: 4
+  date_checks_per_run: 12
   exclude_sources: [fairgambling]
   hot_words: [crypto, krypto, kripto, cripto, bitcoin, blockchain, token, คริปโต, 加密, 暗号, 코인, крипто, tether, usdt]
   brands: [Stake.com, Stake casino, Stake.us, Roobet, Shuffle.com, Rainbet, BC.Game, Rollbit, Gamdom, Duelbits,

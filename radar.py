@@ -3257,6 +3257,127 @@ def known_site(cfg, text):
     return False
 
 
+# ---------------------------------------------------------------- article dates
+# Google News sometimes re-lists an old article with today's date, and an outlet feed can do the same after an
+# edit. Before a news story can rank high, the date on the article's own page is checked.
+PUB_RES = [
+    re.compile(r'<meta[^>]+(?:property|name|itemprop)=["\'](?:article:published_time|og:published_time|'
+               r'datePublished|pubdate|publishdate|publish-date|parsely-pub-date|sailthru\.date|dc\.date)["\'][^>]*'
+               r'content=["\']([^"\']+)', re.I),
+    re.compile(r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:property|name|itemprop)=["\']'
+               r'(?:article:published_time|og:published_time|datePublished|pubdate)["\']', re.I),
+    re.compile(r'"datePublished"\s*:\s*"([^"]+)"'),
+    re.compile(r'<time[^>]+datetime=["\']([^"\']+)', re.I),
+]
+
+
+def parse_any_date(v):
+    v = (v or "").strip()
+    if not v:
+        return None
+    try:
+        d = dt.datetime.fromisoformat(v.replace("Z", "+00:00"))
+    except ValueError:
+        try:
+            d = parsedate_to_datetime(v)
+        except Exception:
+            m = re.match(r"(\d{4})-(\d{2})-(\d{2})", v)
+            if not m:
+                return None
+            d = dt.datetime(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    if d.tzinfo is None:
+        d = d.replace(tzinfo=dt.timezone.utc)
+    return d
+
+
+def page_date(page):
+    """Publication date written on an article page, or None."""
+    for rx in PUB_RES:
+        for v in rx.findall(page[:400000]):
+            d = parse_any_date(v)
+            if d and d.year >= 2000:
+                return d
+    return None
+
+
+def gnews_resolve(http, url):
+    """Turns a news.google.com/rss/articles/... link into the publisher's own address."""
+    m = re.search(r"news\.google\.com/(?:rss/)?articles/([^?/#]+)", url)
+    if not m:
+        return url
+    gid = m.group(1)
+    page = ""
+    for u in (f"https://news.google.com/articles/{gid}", f"https://news.google.com/rss/articles/{gid}"):
+        r = http.get(u, retry=False)
+        if r.status_code in (429, 503):
+            raise RuntimeError("rate limited")
+        if r.ok and "data-n-a-sg" in r.text:
+            page = r.text
+            break
+    sg = re.search(r'data-n-a-sg="([^"]+)"', page)
+    ts = re.search(r'data-n-a-ts="([^"]+)"', page)
+    if not sg or not ts:
+        return None
+    inner = ["garturlreq", [["X", "X", ["X", "X"], None, None, 1, 1, "US:en", None, 1, None, None, None, None, None,
+                             0, 1], "X", "X", 1, [1, 1, 1], 1, 1, None, 0, 0, None, 0], gid, int(ts.group(1)), sg.group(1)]
+    body = {"f.req": json.dumps([[["Fbv4je", json.dumps(inner), None, "generic"]]])}
+    r = http.post("https://news.google.com/_/DotsSplashUi/data/batchexecute", data=body,
+                  headers={"Content-Type": "application/x-www-form-urlencoded;charset=UTF-8"})
+    if r.status_code in (429, 503):
+        raise RuntimeError("rate limited")
+    try:
+        part = json.loads(r.text.split("\n\n", 1)[1])[:-2]
+        return json.loads(part[0][2])[1]
+    except Exception:
+        return None
+
+
+def check_dates(cfg, http, items, t):
+    """High-scoring news items get their article's own date checked. Old articles drop to the bottom;
+    items whose date cannot be confirmed may still reach the digest but never ring as BREAKING."""
+    ncfg = cfg.get("news", {}) or {}
+    dcfg = cfg.get("digest", {}) or {}
+    floor = ncfg.get("date_check_min_score", 60)
+    max_age = dt.timedelta(days=ncfg.get("date_max_age_days", 4))
+    instant = dcfg.get("instant_min_score", 85)
+    todo = [it for it in items if it["check"] in ("news", "outlets") and (it.get("ai_score") or 0) >= floor
+            and "pub_checked" not in it]
+    todo.sort(key=lambda it: -(it.get("ai_score") or 0))
+    limited = False
+    for n, it in enumerate(todo):
+        if n >= ncfg.get("date_checks_per_run", 12) or limited:
+            it["pub_checked"] = "skipped"
+        else:
+            urls = URL_RE.findall(it["text"])
+            pub = None
+            try:
+                url = urls[-1] if urls else None
+                if url and "news.google.com" in url:
+                    url = gnews_resolve(http, url)
+                    time.sleep(1.5)
+                if url:
+                    r = http.get(url, retry=False, timeout=12)
+                    if r.ok:
+                        pub = page_date(r.text)
+                        it["pub_url"] = r.url
+            except RuntimeError:
+                limited = True
+                log("datecheck: google rate limited")
+            except Exception as ex:
+                log(f"datecheck: {type(ex).__name__}")
+            it["pub_checked"] = iso(pub) if pub else "unknown"
+            if pub and t - pub > max_age:
+                it["ai_score"] = min(it.get("ai_score") or 0, 15)
+                it["ai_keep"] = "report"
+                it["urgent"] = False
+                it["old_article"] = pub.date().isoformat()
+                log(f"datecheck: old article ({pub.date()}) {cut(plain(it['text']), 90)}")
+                continue
+        if it["pub_checked"] in ("unknown", "skipped") and (it.get("ai_score") or 0) >= instant:
+            it["ai_score"] = instant - 1  # unconfirmed date: digest only, no phone buzz
+            it["urgent"] = False
+
+
 def instant_worthy(cfg, s):
     """Breaking news only: worth a phone buzz right now. Everything else waits for the digest."""
     k, txt = s["key"], s["text"]
@@ -3756,6 +3877,8 @@ def deliver(cfg, state, http, alerts, t, dry):
     if ai_on():
         fg_index(cfg, http, state, t)  # our own recent headlines teach the AI what we cover (cached 3h)
     ai_review(cfg, http, batch, state)
+    if ai_on():
+        check_dates(cfg, http, batch, t)
     hold = []
     if ai_on():
         for it in batch:

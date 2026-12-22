@@ -28,6 +28,12 @@ Claude Haiku judges every new item in batches of 20 through a fixed schema (keep
 score 0-100), merges duplicates and writes the digest summary. If the AI call fails, items wait for the next run
 instead of being shown unfiltered; after 3 failed runs the rule-based filter is used. The digest says when it is failing.
 
+### Old articles
+
+Google News sometimes re-lists an old article with today's date. Before a news story scores high, the radar opens
+the article itself and reads its publication date. Anything older than 4 days drops to the bottom, and a story whose
+date can't be confirmed can still reach the digest but never rings as BREAKING. Settings: `news.date_*` in `config.yaml`.
+
 ### Slack
 
 1. In Slack: **apps → Incoming Webhooks** (api.slack.com/apps → Create app → From scratch → Incoming Webhooks → on →
