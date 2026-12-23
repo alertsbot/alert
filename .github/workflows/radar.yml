@@ -25,13 +25,17 @@ on:
         description: "Only test which sources answer from here (counts only)"
         type: boolean
         default: false
+      dump:
+        description: "Support: save an encrypted copy of recent stories as an artifact"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
   actions: write   # lets the job start the next one
 
 concurrency:
-  group: ${{ inputs.probe && 'radar-probe' || inputs.selftest && 'radar-selftest' || 'radar' }}   # a self-test never waits for, or replaces, the running job
+  group: ${{ (inputs.probe || inputs.dump) && 'radar-probe' || inputs.selftest && 'radar-selftest' || 'radar' }}   # a self-test never waits for, or replaces, the running job
   cancel-in-progress: false
 
 jobs:
@@ -69,8 +73,18 @@ jobs:
       - name: Self-test
         if: github.event_name == 'workflow_dispatch' && inputs.selftest && !inputs.probe
         run: python radar.py --selftest
+      - name: Support dump
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.dump }}
+        run: python dump.py
+      - name: Upload support dump
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.dump }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: radar-dump
+          path: dump/
+          retention-days: 1
       - name: Run radar
-        if: ${{ !(github.event_name == 'workflow_dispatch' && (inputs.selftest || inputs.probe)) }}
+        if: ${{ !(github.event_name == 'workflow_dispatch' && (inputs.selftest || inputs.probe || inputs.dump)) }}
         env:
           FIRST_DIGEST: ${{ github.event_name == 'workflow_dispatch' && inputs.digest && '1' || '' }}
           MINUTES: ${{ inputs.minutes || 25 }}
@@ -87,13 +101,13 @@ jobs:
             if [ $left -gt 0 ] && [ $((SECONDS + left)) -lt $end ]; then sleep $left; fi
           done
       - name: Save state
-        if: ${{ always() && !(github.event_name == 'workflow_dispatch' && (inputs.selftest || inputs.probe)) }}
+        if: ${{ always() && !(github.event_name == 'workflow_dispatch' && (inputs.selftest || inputs.probe || inputs.dump)) }}
         uses: actions/cache/save@v4
         with:
           path: state.json
           key: radar-state-${{ github.run_id }}
       - name: Start the next job
-        if: ${{ !cancelled() && !(github.event_name == 'workflow_dispatch' && (inputs.selftest || inputs.probe)) }}
+        if: ${{ !cancelled() && !(github.event_name == 'workflow_dispatch' && (inputs.selftest || inputs.probe || inputs.dump)) }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh api -X POST repos/${{ github.repository }}/actions/workflows/radar.yml/dispatches -f ref=${{ github.ref_name }} -f 'inputs[digest]=false' -f 'inputs[selftest]=false' -f 'inputs[minutes]=25'
