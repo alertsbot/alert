@@ -479,7 +479,9 @@ def load_wallets(cfg, state, base_dir="."):
 ETHERSCAN_CHAIN = {"eth": 1, "polygon": 137, "bsc": 56, "arbitrum": 42161, "base": 8453, "optimism": 10}
 NATIVE_IS_ETH = {"eth", "arbitrum", "base", "optimism"}
 BALANCE_OF = "0x70a08231"
-RPC_BATCH = {}  # chain -> requests per batch, lowered when a node answers 413
+RPC_BATCH = {"etherlink": 5}  # chain -> requests per batch, lowered when a node answers 413
+RPC_ALT = {"arbitrum": "https://arb1.arbitrum.io/rpc", "base": "https://mainnet.base.org", "optimism": "https://mainnet.optimism.io",
+           "polygon": "https://polygon-rpc.com", "bsc": "https://bsc-dataseed.binance.org"}  # second node when the first one throttles
 
 
 def wallets_usd_rpc(http, chain, addresses, eth_usd):
@@ -494,13 +496,16 @@ def wallets_usd_rpc(http, chain, addresses, eth_usd):
             calls.append((a, tok, {"method": "eth_call", "params": [{"to": tok, "data": BALANCE_OF + pad(a)[2:]}, "latest"]}))
     out = {a: [0.0, {}] for a in addresses}
     bad = set()
-    size, k, tries = RPC_BATCH.get(chain, 45), 0, 0
+    size, k, tries, node = RPC_BATCH.get(chain, 45), 0, 0, RPC[chain]
     while k < len(calls):
         chunk = calls[k:k + size]
         body = [dict(c, jsonrpc="2.0", id=i) for i, (_, _, c) in enumerate(chunk)]
         got = None
         try:
-            r = http.post(RPC[chain], json=body, timeout=15)
+            r = http.post(node, json=body, timeout=15)
+            if r.status_code == 429 and node == RPC[chain] and chain in RPC_ALT:
+                node = RPC_ALT[chain]  # the public node is throttling: the chain's own node for the rest of this read
+                continue
             if r.status_code == 413 and size > 5:
                 size = RPC_BATCH[chain] = max(5, size // 3)  # this node takes smaller batches: remembered for the run
                 continue
