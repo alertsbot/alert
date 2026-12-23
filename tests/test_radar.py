@@ -670,3 +670,43 @@ def test_date_verdicts_are_matched_by_code(monkeypatch):
         return Resp(data={"content": [{"type": "tool_use", "input": {"items": items}}], "stop_reason": "tool_use", "usage": {}})
     got = radar.ai_verify_dates(CFG, FakeHttp({"api.anthropic.com": swapped}), rows, T, {})
     assert got == {0: ("old", "2024-01-01"), 1: ("fresh", "")}
+
+
+def test_the_ai_calling_a_rereport_a_new_step_does_not_lift_it():
+    state = {"fg_index": {"recent": ["Swedish prosecutor opens investigation into rainbet"]}}
+    mk = lambda head, nov: story("n:" + head[:8], f"[en-US] {head} - Decrypt (23 Dec 2026) https://d.example/x", T, ai_score=80, ai_keep="update",
+                                 facts={"novelty": nov}, pub_checked="2026-12-23T10:00:00Z")
+    late = mk("Swedish prosecutors target Rainbet, the VPN-friendly crypto casino", "follow_up")
+    step = mk("Swedish prosecutors charge Rainbet executives after investigation", "follow_up")
+    expl = mk("Stake US Exit: What It Means for Kick and Streamers", "follow_up")
+    radar.apply_caps(CFG, [late, step, expl], state)
+    assert late["fg_dup"] and late["ai_score"] == 55 and late["ai_keep"] == "update"   # listed low, never a lead
+    assert step["ai_score"] == 80 and "fg_dup" not in step                              # "charge" is a step our headline does not have
+    assert expl.get("analysis") and expl["ai_score"] <= 55                              # "what it means" is commentary whatever the AI calls it
+    assert radar.story_cap(dict(late, date_unsure=True), 65, 69) == 55
+
+
+def test_digest_ranks_the_best_stories_not_the_ones_marked_urgent(monkeypatch, capsys):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    monkeypatch.setattr(radar, "DEADLINE", [radar.time.time() + 600])
+    stories = []
+    for i in range(30):   # a register changing thirty small licences in one morning, each marked urgent
+        stories.append(story(f"reg:anjouan:exp:{i}", f"Anjouan licence ALSI-20251{i:04d} for smallsite{i}.bet moved from valid to expired", T, check="register",
+                             level="HIGH", urgent=True, ai_keep="update", ai_score=53, line=f"Anjouan licence for smallsite{i}.bet expired",
+                             facts={"event": "regulator_action", "subject": "known_online", "scale": "minor", "novelty": "new", "story": f"anjouan smallsite{i} licence expired"}))
+    stories.append(story("n:big", "[en-US] Rainbet licence suspended by Curaçao regulator - Curacao Daily (23 Dec 2026) https://curacao.example/rainbet", T,
+                         ai_keep="update", ai_score=83, line="Rainbet licence suspended by Curaçao regulator", pub_checked="2026-12-23T10:00:00Z",
+                         facts={"event": "regulator_action", "subject": "big_brand", "scale": "normal", "novelty": "new", "story": "rainbet curacao licence suspended"}))
+    state = {"stories": stories, "fg_index": {"recent": [], "slugs": [], "at": "2099-01-01T00:00:00Z"}}
+    def ranker(url, body):
+        items = []
+        for n, row in radar.re.findall(r"(?m)^(\d+)\. (.*)$", body["messages"][0]["content"]):
+            m = radar.re.search(r"smallsite(\d+)", row)
+            f = {"event": "regulator_action", "subject": "known_online", "scale": "minor", "novelty": "new", "story": f"anjouan smallsite{m.group(1)} expiry"} if m else \
+                {"event": "regulator_action", "subject": "big_brand", "scale": "normal", "novelty": "new", "story": "rainbet curacao licence suspended"}
+            items.append(dict(f, id=int(n), why="test"))
+        return Resp(data={"content": [{"type": "tool_use", "input": {"items": items, "summary": "s"}}], "stop_reason": "tool_use", "usage": {}})
+    http = FakeHttp({"api.anthropic.com": ranker})
+    text = radar.format_digest(CFG, state, http, T + dt.timedelta(minutes=30))
+    assert text.index("Rainbet licence suspended") < text.index("Anjouan licence"), "the real story leads the digest"
+    assert text.count("Anjouan licence for smallsite") <= 2, "thirty small licence notices are a line or two, not the digest"

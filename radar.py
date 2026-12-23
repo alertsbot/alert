@@ -2315,6 +2315,7 @@ def load_outlets(cfg, base_dir=".", state=None):
                 seen.add(parts[0])
                 out.append({"src": parts[0], "tags": parts[1:]})
     known = {norm_domain(o["src"]) for o in out}
+    known |= {x.lower() for x in (cfg.get("news", {}) or {}).get("low_trust", [])}  # sites that rewrite others are not read directly
     for dom, cc in sorted((state or {}).get("learned_outlets", {}).items()):
         if dom not in known:
             out.append({"src": dom, "tags": [f"cc:{cc}", "learned"]})
@@ -3278,24 +3279,36 @@ def cut(text, limit):
 
 def src_norm(name):
     """One spelling per outlet: "Decrypt", "decrypt.co" and "www.decrypt.co" are the same source."""
-    n = re.sub(r"^(https?://)?(www\.)?", "", (name or "").strip().lower())
+    n = re.sub(r"^(https?://)?((www|m|amp|news|[a-z]{2})\.)?(?=[^.]+\.[^.]+)", "", (name or "").strip().lower())
     n = re.sub(r"\.(com|co|org|net|io|news|info|tv|me|uk|us|ca|au|in|de|fr|es|it|br|ru|tr|th|id|jp|kr)(\.[a-z]{2})?$", "", n)
     return re.sub(r"[^a-z0-9]+", "", n)
+
+
+def src_keys(name):
+    """Spellings an outlet can be matched by: "Crypto News" and "crypto.news" are the same source too."""
+    full = re.sub(r"[^a-z0-9]+", "", re.sub(r"^(https?://)?(www\.)?", "", (name or "").strip().lower()))
+    return {k for k in (src_norm(name), full) if k}
+
+
+def own_keys(s):
+    head, meta, link = news_parts(s["text"])
+    keys = src_keys(meta.split(" · ")[0]) if meta else set()
+    if link and "news.google.com" not in link and "bing.com" not in link:
+        keys |= src_keys(norm_domain(link))
+    return keys
 
 
 def outlets(s):
     """How many different outlets carry this story (the one shown plus the ones merged into it)."""
     if s.get("check") not in ("news", "outlets"):
         return 1
-    head, meta, link = news_parts(s["text"])
-    names = {src_norm(meta.split(" · ")[0])} if meta else set()
-    if link and "news.google.com" not in link and "bing.com" not in link:
-        names.add(src_norm(norm_domain(link)))
-    main = set(names)
+    seen, n = own_keys(s), 1
     for a in s.get("also", []) or []:
-        names.add(src_norm(a))
-    names.discard("")
-    return max(1, len(names) - (len(main - {""}) - 1 if len(main - {""}) > 1 else 0))
+        k = src_keys(a)
+        if k and not (k & seen):
+            n += 1
+        seen |= k
+    return n
 
 
 def disp(s, limit=130):
@@ -3306,12 +3319,12 @@ def disp(s, limit=130):
             head = s["line"]
         meta = re.sub(r"(^|\s*·\s*)(" + "|".join(set(LANG_NAMES.values())) + r")\b", "", meta).strip(" ·")  # no language labels
         meta = " · ".join(p for p in meta.split(" · ") if p and not NON_LATIN.search(p))  # no unreadable source names
-        mine = {src_norm(x) for x in meta.split(" · ")[:1]} | ({src_norm(norm_domain(link))} if link else set())
-        also, had = [], set(mine)
+        also, had = [], own_keys(s)
         for a in s.get("also", []):
-            if not NON_LATIN.search(a) and src_norm(a) and src_norm(a) not in had:
-                had.add(src_norm(a))
+            k = src_keys(a)
+            if not NON_LATIN.search(a) and k and not (k & had):
                 also.append(a)
+            had |= k
         if also:
             meta = (meta + " · " if meta else "") + "also " + ", ".join(also[:3])
         return cut(head, limit), meta, link
@@ -4426,7 +4439,7 @@ def date_confirm(s, how, low_cap=65):
     if raw is None and s.get("facts") and (s.get("ai_score") or 0) >= 60:
         raw = fact_score(s["facts"])  # stories capped before the uncapped score was kept
     if raw is not None and raw > (s.get("ai_score") or 0):
-        s["ai_score"] = min(raw, 30 if s.get("fg_dup") else 55 if s.get("analysis") else low_cap if s.get("low_trust") else 100)
+        s["ai_score"] = min(raw, story_cap(s, low_cap))
 
 
 def date_settled(s):
@@ -4557,7 +4570,51 @@ def sent_usd(txt):
 
 ANALYSIS_RE = re.compile(r"what (it|this|that) means|what to know|what we know|explained\b|explainer|raises? questions|here.s (what|why|how)|"
                          r"everything you need to know|why it matters|(^|[\s\[\]])(opinion|analysis|comment|column|editorial|review|guide)\s?[:|]|"
-                         r"\bhow to\b|\btop \d+\b|\bbest \w+ (casinos?|sites|apps|bonus)", re.I)
+                         r"\bhow to\b|\btop \d+\b|\bbest \w+ (casinos?|sites|apps|bonus)|\balternatives\b|\btry these\b|"
+                         r"\b(promo|bonus|referral) codes?\b", re.I)
+
+
+STEP_STEMS = {hstem(w) for w in """charge charged charges charging indict indicted indictment arrest arrested arrests convict convicted conviction
+sentence sentenced fine fined fines ban banned bans block blocked blocks seize seized seizure raid raided raids sue sued sues lawsuit shut shuts closes
+closed closure revoke revoked suspend suspended suspension freeze frozen freezes plead pleads pleaded guilty verdict ruling ruled appeal appeals settle
+settled settlement extradite extradited jail jailed prison bankrupt bankruptcy insolvent insolvency liquidation hack hacked drained stolen exits
+resigns resigned fired dismissed acquitted cleared dropped refund refunds repay repaid withdraws withdrawn""".split()}
+
+
+def fg_mark(state, it):
+    """An item that repeats a FairGambling headline is marked, and the most it may score is returned
+    (None when it repeats nothing). Another outlet catching up on our story is not news (30: counted,
+    not listed). It comes through untouched only when the AI sees a new step AND the headline names one
+    our own headline does not have (charged, fined, banned...). When only the AI sees a new step it is
+    listed low and never rings: the AI calls late re-reports a new step too often to be trusted alone."""
+    if it["check"] not in ("news", "outlets", "telegram", "x", "forum"):
+        return None
+    ours = on_fairgambling(state, it["text"]) or (it.get("line") and on_fairgambling(state, it["line"]))
+    if not ours:
+        it.pop("fg_dup", None)
+        return None
+    follow = (it.get("facts") or {}).get("novelty") == "follow_up"
+    mine = head_stems(it["text"]) | (head_stems(it["line"]) if it.get("line") else set())
+    if follow and (mine & STEP_STEMS) - head_stems(ours):
+        it.pop("fg_dup", None)
+        return None
+    it["fg_dup"] = ours
+    return 55 if follow else 30
+
+
+def story_cap(s, low_cap=65, unsure_cap=None):
+    """The most a story may score, whatever the AI says: our own news repeated, commentary, a site that
+    rewrites others, an unconfirmed date."""
+    cap = 100
+    if s.get("fg_dup"):
+        cap = min(cap, 55 if (s.get("facts") or {}).get("novelty") == "follow_up" else 30)
+    if s.get("analysis"):
+        cap = min(cap, 55)
+    if s.get("low_trust"):
+        cap = min(cap, low_cap)
+    if unsure_cap is not None and s.get("date_unsure"):
+        cap = min(cap, unsure_cap)
+    return cap
 
 
 def apply_caps(cfg, items, state=None):
@@ -4569,17 +4626,15 @@ def apply_caps(cfg, items, state=None):
         sc = it.get("ai_score")
         if sc is None:
             continue
-        if it["check"] in ("news", "outlets", "telegram", "x", "forum") and (it.get("facts") or {}).get("novelty") != "follow_up":
-            ours = on_fairgambling(state, it["text"])
-            if ours:
-                it["fg_dup"] = ours  # another outlet reporting, later, what we already published
-                it["ai_score"] = sc = min(sc, 30)
-                it["urgent"] = False
-                if it.get("ai_keep") in ("urgent", "update"):
-                    it["ai_keep"] = "report"
+        cap = fg_mark(state, it)
+        if cap is not None:  # another outlet reporting, later, what we already published
+            it["ai_score"] = sc = min(sc, cap)
+            it["urgent"] = False
+            if it.get("ai_keep") in ("urgent", "update"):
+                it["ai_keep"] = "report" if cap <= 30 else "update"
         if it["check"] in ("news", "outlets", "telegram", "x"):
             head = news_parts(it["text"])[0] if it["check"] in ("news", "outlets") else it["text"]
-            if ANALYSIS_RE.search(head) and (it.get("facts") or {}).get("novelty") != "follow_up":
+            if ANALYSIS_RE.search(head):
                 it["analysis"] = True  # "what it means", explainers, opinion: no new fact in it
                 it["ai_score"] = sc = min(sc, 55)
                 it["urgent"] = False
@@ -4730,7 +4785,7 @@ def digest_item(cfg, s, slugs, since=None, week=False, rank=None):
         tags.append("🌍 local outlet only")
     if s.get("date_unsure"):
         tags.append("⚠️ date not confirmed")
-    if slugs and on_fg(s, slugs):
+    if (slugs and on_fg(s, slugs)) or s.get("fg_dup"):
         tags.append("✅ on FG")
     # one date per line: the article's own date when the outlet gives one, otherwise when we found it
     pub = re.search(r"(?:^|·\s)(\d{1,2} [A-Z][a-z]{2})(?=\s*(·|$))", meta)
@@ -4965,6 +5020,19 @@ def ai_rerank(cfg, http, state, cands, slugs):
             continue
 
 
+def pick_score(cfg, s):
+    """How strong a digest candidate is: the score it was already shown with, else the AI's score.
+    "Urgent" only breaks a tie (it used to add 100 points, so a routine licence notice marked urgent
+    stood in line before every real story and the best ones were never ranked at all)."""
+    if s.get("dfix") is not None and s.get("dfix_r") == RUBRIC:
+        base = s["dfix"]
+    elif s.get("ai_score") is not None:
+        base = s["ai_score"]
+    else:
+        base = min(100, importance(cfg, s) - (100 if s.get("urgent") else 0))
+    return base + (0.5 if s.get("urgent") else 0)
+
+
 def format_digest(cfg, state, http, t):
     dcfg = cfg.get("digest", {}) or {}
     tz = local_tz(cfg)
@@ -4997,17 +5065,25 @@ def format_digest(cfg, state, http, t):
                 continue
             heads.append((s, h))
         uniq.append(s)
-    rank = lambda s: -score(cfg, s)
     per_brand = dcfg.get("max_per_brand", 3)
+    low_cap = (cfg.get("news", {}) or {}).get("low_trust_max_score", 65)
+    floor = dcfg.get("min_score", 40)
+    for u in uniq:
+        if u.get("date_unsure") and outlets(u) >= 3:
+            date_confirm(u, "sources", low_cap)  # the outlets merged into it just now settle its date
+        cap = fg_mark(state, u)  # our own headlines change every day: checked again at every digest
+        if cap is not None and (u.get("ai_score") or 0) > cap:
+            u["ai_score"] = cap
+    uniq = [u for u in uniq if not (u.get("fg_dup") and (u.get("ai_score") or 0) < floor)]
     recent = fold_brands(cfg, sorted(merge_same_wallet([s for s in uniq if t - parse_iso(s["first"]) <= h48]),
-                                     key=lambda s: (not s.get("shown"), -score(cfg, s))), per_brand)
+                                     key=lambda s: (-pick_score(cfg, s), not s.get("shown"))), per_brand)
     bumped = lambda s: s.get("bumped") and t - parse_iso(s["bumped"]) <= h48
     week = [s for s in uniq if t - parse_iso(s["first"]) > h48
-            and (bumped(s) or score(cfg, s) >= dcfg.get("week_min_score", 60))]
-    week = fold_brands(cfg, sorted(week, key=lambda s: (not bumped(s), -score(cfg, s))), per_brand)
+            and (bumped(s) or pick_score(cfg, s) >= dcfg.get("week_min_score", 60))]
+    week = fold_brands(cfg, sorted(week, key=lambda s: (not bumped(s), -pick_score(cfg, s))), per_brand)
     n48, n7 = dcfg.get("max_recent", 8), dcfg.get("max_week", 5)
     slugs = fg_index(cfg, http, state, t)
-    pr, pw = recent[:n48 + 12], week[:n7 + 5]
+    pr, pw = recent[:dcfg.get("rank_pool", 36)], week[:n7 + 5]
     for s in pr + pw:
         for f in ("dscore", "dwhy", "ddup"):
             s.pop(f, None)
@@ -5017,8 +5093,10 @@ def format_digest(cfg, state, http, t):
     ai_rerank(cfg, http, state, pr + pw, slugs)
     unsure_cap = (cfg.get("news", {}) or {}).get("date_unsure_max_score", 69)
     for s in pr + pw:
-        if s.get("date_unsure") and s.get("dscore") is not None:
-            s["dscore"] = min(s["dscore"], unsure_cap)  # an unconfirmed date never ranks as a must-write
+        if s.get("dscore") is not None:
+            # the rules the ranking cannot override: an unconfirmed date never ranks as a must-write,
+            # commentary, rewrites and our own news repeated stay low
+            s["dscore"] = min(s["dscore"], story_cap(s, low_cap, unsure_cap))
     shown = lambda s: s["dscore"] if s.get("dscore") is not None else (s.get("ai_score") if s.get("ai_score") is not None else 0)
     if any(s.get("dscore") is not None for s in pr + pw):
         # the scoring pass worked: list only what it scored, merge duplicates, strictly by score
@@ -5058,6 +5136,16 @@ def format_digest(cfg, state, http, t):
         week = [s for s in week if not any(len(_words(disp(s, 300)[0]) & w) >= 3 for w in rk)]
     recent = sorted(recent, key=lambda s: -shown(s))
     week = sorted(week, key=lambda s: -shown(s))
+    # a register that changes many small licences on one day is one or two lines, not a page of them
+    reg_n, reg_more, slim = 0, 0, []
+    for s in recent:
+        if s["check"] == "register" and not known_site(cfg, s["text"]):
+            reg_n += 1
+            if reg_n > dcfg.get("max_register_lines", 2):
+                reg_more += 1
+                continue
+        slim.append(s)
+    recent = slim
     for s in recent[:n48] + week[:n7]:
         s.setdefault("shown", iso(t))
     write_back(pr + pw)
@@ -5085,6 +5173,8 @@ def format_digest(cfg, state, http, t):
     more = max(0, len(recent) - n48)
     if more:
         c["lower-ranked stories"] = more
+    if reg_more:
+        c["more licence register changes"] = reg_more
     foot = " · ".join(f"{v} {k}" for k, v in c.items() if v)
     warn = []
     for s in win:
