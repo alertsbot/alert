@@ -5326,15 +5326,15 @@ def deliver(cfg, state, http, alerts, t, dry):
             fresh.append({"key": a.key, "check": a.check, "level": a.level, "text": a.text,
                           "urgent": False, "t": iso(t)})
     state["sent"] = sent.tail(tcfg.get("sent_max", 200000))
+    del STAGE_FAILS[:]
     if not dry or tcfg.get("translate_in_dry", False):
-        translate_items(http, state, fresh, tcfg.get("translate_per_run", 120))
+        stage("translate", translate_items, http, state, fresh, tcfg.get("translate_per_run", 120))
     queued = state.get("ai_queue", [])  # items the AI could not judge last run
     batch = queued + fresh
     for it in batch:
         it["minor"] = classify(cfg, it) == "minor"
         it["urgent"] = not it["minor"] and is_urgent(cfg, Alert(it["level"], it["check"], it["key"], it["text"]))
         it.pop("ai_pending", None)
-    del STAGE_FAILS[:]
     if ai_on():
         stage("fg_index", fg_index, cfg, http, state, t)  # our own recent headlines teach the AI what we cover (cached 3h)
     if stage("judge", ai_review, cfg, http, batch, state) is None and "judge" in STAGE_FAILS:
