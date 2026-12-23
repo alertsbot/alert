@@ -283,8 +283,12 @@ forum:
 
 # ================================================================ pages
 # Regulator and press pages: alert on new links that match the pattern.
+# The long list (about 170 more bodies in 60 countries: regulators, police, prosecutors, tax crime units,
+# US state gaming boards and attorneys general) is in pages_global.txt, one line each. The pages below are
+# the hand-tuned ones. All are read in rotation, per_run pages each cycle.
 pages:
-  every_minutes: 30
+  per_run: 60
+  file: pages_global.txt
   list:
     # --- regulators (every address below answered from the GitHub servers on 23 Dec 2026)
     - {name: UKGC news, url: "https://www.gamblingcommission.gov.uk/news/latest", link_pattern: "/news/article/", high: false}

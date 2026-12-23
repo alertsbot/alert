@@ -1510,49 +1510,121 @@ def check_forum(cfg, state, http, t, budget=None):
 
 
 # ---------------------------------------------------------------- pages
-def page_links(p, h):
-    """Links on a watched page: the address or the link text must match link_pattern and, when the page
-    has one, text_pattern too (for busy pages where only some links are on the beat)."""
-    rx = re.compile(p.get("link_pattern", "."), re.I)
+PAGE_SKIP_RE = re.compile(r"facebook\.com|twitter\.com|//x\.com|linkedin\.com|instagram\.com|youtube\.com|youtu\.be|whatsapp|"
+                          r"t\.me/share|tiktok\.com|^mailto:|^javascript:|^tel:|/log-?in\b|/sign-?in\b|/search\b|/cookie|/privacy|"
+                          r"/accessib|/sitemap|/contact|/terms|/legal\b|/rss\b|\.(css|js|png|jpe?g|gif|svg|ico|woff2?)(\?|$)", re.I)
+# gambling words in the languages of the watched bodies (police, prosecutors and tax offices publish on everything)
+PAGE_BEAT_RE = re.compile(
+    r"casino|gambl|betting|\bbets?\b|bookmak|sportsbook|wager|lotter|loter|slot machine|poker|igaming|sweepstake|prediction market|"
+    r"match[- ]fixing|gaming licen|kasino|kasyno|casin[oò]|cassino|kaszin|apuesta|aposta|jogos? de azar|juegos? de azar|"
+    r"juego (online|ilegal)|azar|jeux d.argent|paris sportifs?|jeux en ligne|gl[uü]cksspiel|sportwett|wettb[uü]ro|gokken|gokk|"
+    r"kansspel|spelbolag|spellicens|olagligt spel|pengespill|rahapeli|hazard|\bbahis|kumar|judi|togel|sabong|pogo\b|e-sabong|"
+    r"c[oờ] b[aạ]c|đánh bạc|พนัน|การพนัน|カジノ|賭博|ギャンブル|카지노|도박|赌|賭|博彩|казино|азартн|букмекер|ставк|"
+    r"قمار|مراهنات|जुआ|सट्टा|জুয়া|জুয়া|τζόγο|στοίχημα|qumar|loto\b|tombola|crypto|cripto|krypto|bitcoin|stablecoin|"
+    r"money launder|lavado|branqueamento|blanchiment|geldw[aä]sche|witwas", re.I)
+GENERIC_LINK_RE = re.compile(r"^(read more|more|details?|view|here|learn more|continue|weiterlesen|mehr|lees (meer|verder)|"
+                             r"leer m[aá]s|ver m[aá]s|saiba mais|leia mais|lire la suite|en savoir plus|l[aä]s mer|"
+                             r"czytaj (więcej|dalej)|więcej|devam[ıi]|подробнее|далее|selengkapnya|pdf|download|»|›|>+|\.\.\.)?[\s»›>.]*$", re.I)
+
+
+def page_links(p, h, beat_re=None):
+    """Links on a watched page. The address or the link text must match link_pattern and, when the page
+    has one, text_pattern too. A general body (beat) only counts links with a gambling word or a watched
+    brand. "Read more" links are named after the address, so the AI has something to judge."""
+    rx = re.compile(p.get("link_pattern") or ".", re.I)
     tx = re.compile(p["text_pattern"], re.I) if p.get("text_pattern") else None
     links, got = [], set()
     for _, href, text in re.findall(r"""<a\b[^>]*?\bhref=(["'])([^"'#]+)\1[^>]*>(.*?)</a>""", h, re.S | re.I):
+        href = html.unescape(href).strip()
+        if PAGE_SKIP_RE.search(href):
+            continue
         text = re.sub(r"<[^>]+>|\s+", " ", html.unescape(text)).strip()
-        full = urllib.parse.urljoin(p["url"], html.unescape(href))
+        full = urllib.parse.urljoin(p["url"], href)
         if full in got or not full.startswith("http"):
             continue
-        if (rx.search(full) or rx.search(text)) and (not tx or tx.search(text) or tx.search(full)):
-            got.add(full)
-            links.append((full, text[:140]))
+        slug = urllib.parse.unquote(urllib.parse.urlparse(full).path.rstrip("/").rsplit("/", 1)[-1])
+        slug = re.sub(r"\.(html?|aspx?|php|pdf)$", "", slug, flags=re.I)
+        slug = re.sub(r"[-_+]+", " ", slug).strip()
+        if GENERIC_LINK_RE.match(text) or len(text) < 8:
+            if len(slug) < 8 or slug.isdigit():
+                if p.get("link_pattern") in (None, "", "."):
+                    continue  # nothing to read in it: a menu arrow, a page number
+            else:
+                text = slug
+        if not (rx.search(full) or rx.search(text)):
+            continue
+        if tx and not (tx.search(text) or tx.search(full)):
+            continue
+        if p.get("beat") and not (PAGE_BEAT_RE.search(text + " " + slug) or (beat_re is not None and beat_re.search(text))):
+            continue
+        got.add(full)
+        links.append((full, text[:160]))
     return links
 
 
-def check_pages(cfg, state, http, t, budget=None):
-    """Regulator and enforcement pages: alert on new links."""
-    pcfg = cfg.get("pages", {})
-    if not due(state.setdefault("jobs", {}), "pages", t, pcfg.get("every_minutes", 180)):
+def load_pages(cfg, base_dir="."):
+    """Pages from config.yaml (first, hand-tuned) plus the long list in pages_global.txt."""
+    pcfg = cfg.get("pages", {}) or {}
+    pages = list(pcfg.get("list", []))
+    names = {p["name"] for p in pages}
+    path = os.path.join(base_dir, pcfg["file"]) if pcfg.get("file", "pages_global.txt") else None
+    if path and os.path.exists(path):
+        for line in open(path, encoding="utf-8"):
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            parts = [x.strip() for x in line.split("|")]
+            if len(parts) < 2 or not parts[1].startswith("http") or parts[0] in names:
+                continue
+            opts = parts[2].split() if len(parts) > 2 else []
+            pg = {"name": parts[0], "url": parts[1], "link_pattern": ".", "beat": "beat" in opts, "high": "high" in opts}
+            for o in opts:
+                if o.startswith("p="):
+                    pg["link_pattern"] = o[2:]
+            names.add(parts[0])
+            pages.append(pg)
+    return pages
+
+
+def check_pages(cfg, state, http, t, budget=None, base_dir="."):
+    """Regulator, police, prosecutor and court pages around the world: alert on new links.
+    Read in rotation (pages.per_run each cycle), so every page is seen several times an hour."""
+    pcfg = cfg.get("pages", {}) or {}
+    pages = load_pages(cfg, base_dir)
+    if not pages:
         return []
     st = state.setdefault("pages", {})
+    fails = state.setdefault("pages_fail", {})
     alerts = []
+    batch = rotate(pages, state.setdefault("cursors", {}), "pages", pcfg.get("per_run", 60))
 
     def one(p):
+        if budget and not budget.ok(14):
+            return p, None, "budget"
         try:
-            return p, http.get(p["url"], timeout=15).text
+            r = http.get(p["url"], timeout=pcfg.get("timeout_s", 12))
+            if not r.ok or len(r.text) < 500:
+                return p, None, f"http {r.status_code}"
+            return p, r.text, None
         except Exception as e:
-            log(f"page {p['name']}: {e}")
-            return p, None
+            return p, None, type(e).__name__
 
-    with ThreadPoolExecutor(6) as ex:
-        results = list(ex.map(one, pcfg.get("list", [])))
+    with ThreadPoolExecutor(pcfg.get("threads", 12)) as ex:
+        results = list(ex.map(one, batch))
     sigs = state.setdefault("pages_sig", {})
-    if not any(h for _, h in results) and results:
-        raise RuntimeError("no watched page could be read")
-    for p, h in results:
-        if not h:
+    beat_re = outlet_terms(cfg)[0]
+    ok = 0
+    for p, h, err in results:
+        if err == "budget":
             continue
-        links = page_links(p, h)
-        sig = hashlib.sha1("|".join([p["url"], p.get("link_pattern", "."), p.get("text_pattern", "")]).encode()).hexdigest()[:10]
-        # first read of a page, or its address or patterns changed in config.yaml: record, do not alert
+        if not h:
+            fails[p["name"]] = fails.get(p["name"], 0) + 1
+            continue
+        ok += 1
+        fails.pop(p["name"], None)
+        links = page_links(p, h, beat_re)
+        sig = hashlib.sha1("|".join([p["url"], p.get("link_pattern") or ".", p.get("text_pattern", ""), str(bool(p.get("beat")))]).encode()).hexdigest()[:10]
+        # first read of a page, or its address or patterns changed: record, do not alert
         first = p["name"] not in st or sigs.get(p["name"]) != sig
         sigs[p["name"]] = sig
         old = set() if first else set(st.get(p["name"], []))
@@ -1565,6 +1637,15 @@ def check_pages(cfg, state, http, t, budget=None):
                 alerts.append(Alert(HIGH if p.get("high") else LOW, "pages", f"pg:{l}",
                     f"{p['name']}: new item: {txt or l} {l}"))
         st[p["name"]] = sorted(old | cur)[-1500:]
+    for gone in [n for n in list(st) if n not in {p["name"] for p in pages}]:
+        st.pop(gone, None)
+        sigs.pop(gone, None)
+        fails.pop(gone, None)
+    dead = sum(1 for n, c in fails.items() if c >= 3)
+    state["pages_stats"] = {"watched": len(pages), "failing": dead}
+    print(f"pages: {ok} of {len(batch)} read this cycle, {len(pages)} watched, {dead} not answering")
+    if batch and not ok and not any(e == "budget" for _, _, e in results):
+        raise RuntimeError("no watched page could be read")
     return alerts
 
 

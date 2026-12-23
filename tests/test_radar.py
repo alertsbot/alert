@@ -11,6 +11,7 @@ import yaml  # noqa: E402
 import radar  # noqa: E402
 
 T = dt.datetime(2026, 12, 23, 12, 0, tzinfo=dt.timezone.utc)
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CFG = yaml.safe_load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config.yaml")))
 
 
@@ -229,8 +230,10 @@ def test_feed_dates_prefer_published_over_updated():
 
 def test_config_is_complete():
     assert CFG["news"]["solo_names"] and CFG["news"]["bing_per_run"] >= 50
-    assert all(p.get("url", "").startswith("https://") and p.get("link_pattern") for p in CFG["pages"]["list"])
-    for p in CFG["pages"]["list"]:
+    pages = radar.load_pages(CFG, ROOT)
+    assert len(pages) > 150 and len({p["name"] for p in pages}) == len(pages)
+    assert all(p.get("url", "").startswith("https://") and p.get("link_pattern") for p in pages)
+    for p in pages:
         radar.re.compile(p["link_pattern"]), radar.re.compile(p.get("text_pattern", "."))
     names = [a["name"] for a in CFG["x_accounts"]["list"]]
     assert len(names) == len(set(names))
@@ -342,8 +345,8 @@ def test_host_that_refuses_is_left_alone():
 
 def test_pages_first_read_and_pattern_change_never_flood():
     def cfg_for(pattern):
-        return {"pages": {"every_minutes": 0, "list": [{"name": "Reg", "url": "https://reg.example/news", "link_pattern": pattern, "high": True}]}}
-    page1 = '<a href="/news/a">Fine for operator A</a><a href="/about">About</a>'
+        return {"pages": {"file": None, "list": [{"name": "Reg", "url": "https://reg.example/news", "link_pattern": pattern, "high": True}]}}
+    page1 = "<!-- " + "x" * 600 + ' --><a href="/news/a">Fine for operator A</a><a href="/about">About the board</a>'
     page2 = page1 + '<a href="/news/b">Licence of operator B suspended</a>'
     state = {}
     assert radar.check_pages(cfg_for("/news/"), state, FakeHttp({"reg.example": page1}), T) == []
@@ -389,3 +392,13 @@ def test_chain_node_that_wants_smaller_batches():
     assert len(res) == 30 and all(round(v[0]) == 2000 for v in res.values())
     assert sizes[0] == 45 and max(sizes[1:]) <= 20
     radar.RPC_BATCH.pop("eth", None)
+
+
+def test_general_bodies_only_count_gambling_items_in_any_language():
+    page = """<a href="/prensa/1-desarticulada-red-apuestas-ilegales">Leer más</a>
+    <a href="/prensa/2-detenido-por-robo-de-cobre">Detenido por robo de cobre en Sevilla, dos arrestados</a>
+    <a href="/berita/3">Polisi bongkar jaringan judi online bernilai miliaran</a>
+    <a href="https://twitter.com/share?u=x">Compartir en redes</a> <a href="/prensa/pagina/2">2</a>"""
+    p = {"name": "Police", "url": "https://police.example/prensa", "link_pattern": ".", "beat": True}
+    got = [t for _, t in radar.page_links(p, page)]
+    assert got == ["1 desarticulada red apuestas ilegales", "Polisi bongkar jaringan judi online bernilai miliaran"]
