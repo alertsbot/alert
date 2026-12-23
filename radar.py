@@ -2864,11 +2864,11 @@ HEAD_STOP = {"the", "and", "for", "its", "new", "are", "was", "has", "had", "not
              "after", "will", "been", "their", "about", "more", "than", "were", "what", "when", "which", "says", "said"}
 
 
-def stem(w):
+def hstem(w):
     return (w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w)[:6]
 
 
-PLACES = {stem(w) for w in """afghanistan albania algeria argentina armenia australia austria azerbaijan bahamas bangladesh belarus belgium belize
+PLACES = {hstem(w) for w in """afghanistan albania algeria argentina armenia australia austria azerbaijan bahamas bangladesh belarus belgium belize
 bolivia bosnia brazil bulgaria cambodia cameroon canada chile china colombia congo costa croatia cuba curacao cyprus czech denmark dominican
 ecuador egypt estonia ethiopia finland france georgia germany ghana gibraltar greece guatemala honduras hungary iceland india indonesia iran iraq
 ireland israel italy jamaica japan jordan kazakhstan kenya korea kosovo kuwait laos latvia lebanon lithuania luxembourg macau malaysia malta
@@ -2884,10 +2884,10 @@ thai indian chinese japanese korean turkish brazilian mexican nigerian kenyan au
 def head_stems(text):
     """Key words of a headline: lowercase, plural s dropped, cut to 6 letters, filler words removed."""
     head = news_parts(text)[0] if " http" in text else text
-    return {stem(w) for w in re.findall(r"[a-z]{3,}|\d{2,}[a-z]*", URL_RE.sub(" ", head).lower()) if w not in HEAD_STOP}
+    return {hstem(w) for w in re.findall(r"[a-z]{3,}|\d{2,}[a-z]*", URL_RE.sub(" ", head).lower()) if w not in HEAD_STOP}
 
 
-GENERIC_STEMS = {stem(w) for w in """prediction market markets gambling casino casinos crypto online betting sports sportsbook illegal legal court
+GENERIC_STEMS = {hstem(w) for w in """prediction market markets gambling casino casinos crypto online betting sports sportsbook illegal legal court
 police arrest arrested arrests million billion company platform players people their after over says report reports amid""".split()}
 
 
