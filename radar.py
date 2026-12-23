@@ -509,9 +509,10 @@ def wallets_usd_rpc(http, chain, addresses, eth_usd):
             if r.status_code == 413 and size > 5:
                 size = RPC_BATCH[chain] = max(5, size // 3)  # this node takes smaller batches: remembered for the run
                 continue
-            if r.status_code == 429 and tries < 2:
+            if r.status_code == 429 and tries < 3:
                 tries += 1
-                time.sleep(1.5 * tries)
+                size = max(10, size // 2) if size > 10 else size  # smaller and slower until the node accepts it
+                time.sleep(1.0 * tries)
                 continue
             r.raise_for_status()
             got = {x.get("id"): x for x in r.json()} if isinstance(r.json(), list) else {}
