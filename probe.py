@@ -1,4 +1,4 @@
-"""One-off source probe: which feeds answer from the runner, how many items, how fresh. Prints labels and counts only."""
+"""Source probe: which feeds answer from the runner, how many items, how fresh. Prints labels and counts only."""
 import re, sys, time, json, html, urllib.parse, datetime as dt
 import requests
 from email.utils import parsedate_to_datetime
@@ -9,7 +9,7 @@ NOW = dt.datetime.now(dt.timezone.utc)
 
 
 def get(url, **kw):
-    kw.setdefault("timeout", 20)
+    kw.setdefault("timeout", 12)
     try:
         return S.get(url, **kw)
     except Exception as e:
@@ -17,7 +17,7 @@ def get(url, **kw):
         return R()
 
 
-def newest(dates):
+def age(dates):
     best = None
     for d in dates:
         try:
@@ -29,7 +29,7 @@ def newest(dates):
                 continue
         if x.tzinfo is None:
             x = x.replace(tzinfo=dt.timezone.utc)
-        if best is None or x > best:
+        if x <= NOW + dt.timedelta(hours=2) and (best is None or x > best):
             best = x
     return f"{(NOW - best).total_seconds() / 3600:.1f}h" if best else "?"
 
@@ -38,163 +38,116 @@ def feed(label, url, **kw):
     r = get(url, **kw)
     items = re.findall(r"<(?:item|entry)\b.*?</(?:item|entry)>", r.text or "", re.S)
     dates = re.findall(r"<(?:pubDate|updated|published|dc:date)>([^<]+)<", r.text or "")
-    print(f"FEED {label}: {r.status_code} items={len(items)} newest={newest(dates)} bytes={len(r.text or '')}")
+    print(f"FEED {label}: {r.status_code} items={len(items)} newest={age(dates)}")
     return r
 
 
 def page(label, url, pat="."):
     r = get(url)
     links = [h for h in re.findall(r'<a[^>]+href="([^"#]+)"', r.text or "") if re.search(pat, h, re.I)]
-    print(f"PAGE {label}: {r.status_code} links={len(set(links))} bytes={len(r.text or '')}")
+    print(f"PAGE {label}: {r.status_code} links={len(set(links))}")
 
 
-def js(label, url, path, **kw):
-    r = get(url, **kw)
-    n = "?"
+print("== x handles")
+first = True
+for n in ("Stake StakeUS StakeNews Eddie EdCraven edcraven_ Shufflecom noahdummett Rollbitcom rollbit Roobet Rainbet BCGameOfficial gamdom "
+          "Duelbits duel duelcasino Meta_Winners yeet goated goatedcom danawhite Polymarket shayne_coplan Kalshi mansourtarek_ tarekmansour "
+          "CFTCgov GamRegGB KickStreaming zachxbt lookonchain PeckShieldAlert CertiKAlert tayvano_ SlowMist_Team Cyvers_ "
+          "BetFury winna razed thrill gambacom 500casino solcasinoio cloudbet metaspins chipsgg BitcasinoIO sportsbetio "
+          "AmericanGaming AGCO_ACJO ACMAdotgov Europol TheJusticeDept FBI NewYorkStateAG CuracaoGaming anjouangaming "
+          "fairgambling adinross trainwreckstv stevewilldoit Drake xQc casinodaddy roshtein LoreAlerts GamblingLore tanzanite_xyz "
+          "provablyfairorg DraftKings FanDuel PrizePicks UnderdogFantasy novig limitless_exchange MyriadMarkets predictit manifold").split():
+    r = get(f"https://syndication.twitter.com/srv/timeline-profile/screen-name/{n}")
+    m = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', r.text or "", re.S)
+    cnt, new, shape = 0, "?", ""
+    if m:
+        try:
+            d = json.loads(m.group(1))
+            ents = d["props"]["pageProps"]["timeline"]["entries"]
+            tw = [e["content"]["tweet"] for e in ents if e.get("type") == "tweet"]
+            cnt = len(tw)
+            new = age([t.get("created_at", "") for t in tw])
+            if first and tw:
+                first = False
+                shape = " keys=" + ",".join(sorted(tw[0].keys())[:60]) + " | userkeys=" + ",".join(sorted((tw[0].get("user") or {}).keys())[:20])
+        except Exception as e:
+            shape = " parse=" + type(e).__name__
+    print(f"X {n}: {r.status_code} tweets={cnt} newest={new}{shape}")
+    time.sleep(0.7)
+
+print("== bitcointalk routes")
+feed("btt rss board83", "https://bitcointalk.org/index.php?type=rss;action=.xml;board=83;limit=50")
+r = get("https://bitcointalk.org/index.php?board=83.0")
+print("btt html:", r.status_code, len(re.findall(r'topic=(\d+)\.0">', r.text or "")), (r.text or "")[:60].replace("\n", " "))
+for u in ["https://api.ninjastic.space/posts?board=83&limit=50", "https://api.ninjastic.space/posts?board=83&child_boards=true&limit=50&order=DESC"]:
+    r = get(u)
     try:
         d = r.json()
-        for p in path:
-            d = d[p]
-        n = len(d)
-    except Exception:
-        pass
-    print(f"JSON {label}: {r.status_code} n={n} bytes={len(r.text or '')}")
-    return r
+        rows = d.get("data", {}).get("posts") or d.get("data") or []
+        print("ninjastic:", r.status_code, len(rows), "keys=" + ",".join(sorted(rows[0].keys())) if rows else "", "newest=" + age([str(x.get("date")) for x in rows]))
+    except Exception as e:
+        print("ninjastic:", r.status_code, type(e).__name__, (r.text or "")[:100].replace("\n", " "))
+r = get("https://loyce.club/archive/boards/83.html")
+print("loyce:", r.status_code, len(r.text or ""))
 
-
-print("== bing markets")
-for mkt, q in [("en-US", "crypto casino"), ("es-ES", "casino online ilegal"), ("es-MX", "apuestas ilegales"), ("pt-BR", "bets ilegais"),
-               ("de-DE", "Online-Casino Razzia"), ("fr-FR", "casino en ligne illégal"), ("it-IT", "gioco illegale"), ("nl-NL", "Kansspelautoriteit"),
-               ("tr-TR", "yasa dışı bahis"), ("pl-PL", "nielegalny hazard"), ("ja-JP", "オンラインカジノ 逮捕"), ("ko-KR", "온라인 카지노 검거"),
-               ("sv-SE", "Spelinspektionen"), ("ru-RU", "онлайн-казино"), ("id-ID", "judi online"), ("th-TH", "พนันออนไลน์"),
-               ("vi-VN", "cờ bạc online"), ("cs-CZ", "nelegální kasino"), ("en-IN", "betting app ED raid"), ("en-PH", "POGO arrested")]:
-    feed(f"bing {mkt}", f"https://www.bing.com/news/search?q={urllib.parse.quote(q)}&format=RSS&qft=sortbydate%3d%221%22&setmkt={mkt}")
-    time.sleep(0.5)
-print("== bing burst 60")
-ok = bad = 0
-t0 = time.time()
-for i in range(60):
-    r = get(f"https://www.bing.com/news/search?q={urllib.parse.quote('casino ' + str(i))}&format=RSS&qft=sortbydate%3d%221%22&setmkt=en-US", timeout=12)
-    if r.status_code == 200 and "<item>" in r.text:
-        ok += 1
-    else:
-        bad += 1
-    time.sleep(0.3)
-print(f"BING burst: ok={ok} bad={bad} in {time.time() - t0:.0f}s")
-r = get("https://www.bing.com/news/search?q=%22Five+1xBet+agents+arrested%22&format=RSS")
-print("BING title lookup:", r.status_code, len(re.findall(r"<item>", r.text or "")))
-
-print("== google paced 4s x 25")
-ok = bad = 0
-for i in range(25):
-    r = get(f"https://news.google.com/rss/search?q={urllib.parse.quote('casino police ' + str(i) + ' when:2d')}&hl=en-US&gl=US&ceid=US:en", timeout=12)
-    if r.status_code == 200:
-        ok += 1
-    else:
-        bad += 1
-        if bad == 1:
-            print("GOOGLE first fail at", i, r.status_code)
-    time.sleep(4)
-print(f"GOOGLE paced: ok={ok} bad={bad}")
-
-print("== gdelt paced 12s x 4")
-for i, q in enumerate(['(Stake.com OR Roobet OR Rainbet)', '(Polymarket OR Kalshi)', '"crypto casino"', '("online casino" police)']):
-    js(f"gdelt {i}", "https://api.gdeltproject.org/api/v2/doc/doc?query=" + urllib.parse.quote(q) + "&mode=artlist&maxrecords=50&timespan=180min&format=json&sort=datedesc", ["articles"])
-    time.sleep(12)
-
-print("== other news search")
-feed("yahoo news", "https://news.search.yahoo.com/rss?p=crypto+casino")
-feed("yandex? skip", "https://example.invalid/")
-feed("brave? skip", "https://example.invalid/")
-
-print("== x / twitter")
-for n in ["stake", "edcraven", "Polymarket", "zachxbt"]:
-    r = get(f"https://syndication.twitter.com/srv/timeline-profile/screen-name/{n}")
-    ts = re.findall(r'"created_at":"([^"]+)"', r.text or "")
-    print(f"X synd {n}: {r.status_code} tweets={len(ts)} newest={newest(ts)}")
+print("== courts")
+for q in ['"Sweepsteaks" OR "Stake.us" OR "Easygo" OR "Medium Rare N.V."', 'Kalshi OR KalshiEX', 'Polymarket OR Blockratize OR QCX', '"sweepstakes casino"', '"crypto casino" OR Roobet OR Rollbit OR "BC.Game"', '"VGW" OR "Chumba" OR "High 5 Games" OR "McLuck"', '"Crypto.com" "event contracts"', 'DraftKings OR FanDuel "prediction"']:
+    r = feed("recap " + q[:28], "https://www.courtlistener.com/feed/search/?q=" + urllib.parse.quote(q) + "&type=r&order_by=dateFiled+desc")
     time.sleep(1)
-for inst in ["nitter.net", "xcancel.com", "nitter.poast.org", "nitter.privacyredirect.com", "lightbrd.com", "nitter.tiekoetter.com", "nitter.space"]:
-    feed(f"nitter {inst}", f"https://{inst}/stake/rss", timeout=12)
-feed("rsshub x", "https://rsshub.app/twitter/user/stake", timeout=12)
-
-print("== courts and filings")
-feed("courtlistener feed opinions", "https://www.courtlistener.com/feed/search/?q=Kalshi")
-feed("courtlistener feed recap", "https://www.courtlistener.com/feed/search/?q=Kalshi&type=r&order_by=dateFiled+desc")
-r = js("courtlistener api recap", "https://www.courtlistener.com/api/rest/v4/search/?q=Kalshi&type=r&order_by=dateFiled%20desc", ["results"])
+m = re.search(r"<entry\b.*?</entry>", r.text or "", re.S)
+print("  recap entry tags:", sorted(set(re.findall(r"<([a-zA-Z:]+)[ >]", m.group(0)))) if m else "none")
+r = get("https://www.federalregister.gov/api/v1/documents.json?conditions%5Bterm%5D=%22prediction+market%22+%7C+%22event+contracts%22+%7C+%22sweepstakes%22+gaming&order=newest&per_page=20")
 try:
     res = r.json()["results"]
-    print("  CL newest filed:", sorted((x.get("dateFiled") or "") for x in res)[-1], "keys:", sorted(res[0].keys())[:40])
+    print("fedreg:", r.status_code, len(res), "keys=" + ",".join(sorted(res[0].keys())), "newest=" + age([x.get("publication_date", "") for x in res]))
 except Exception as e:
-    print("  CL parse:", type(e).__name__, (r.text or "")[:200].replace("\n", " "))
-r = js("courtlistener api recap docs", "https://www.courtlistener.com/api/rest/v4/search/?q=%22prediction+market%22&type=rd&order_by=entry_date_filed%20desc", ["results"])
-js("federal register", "https://www.federalregister.gov/api/v1/documents.json?conditions%5Bterm%5D=%22event+contracts%22&order=newest&per_page=20", ["results"])
-r = js("sec edgar fts", "https://efts.sec.gov/LATEST/search-index?q=%22prediction%20markets%22&dateRange=custom&startdt=" + (NOW - dt.timedelta(days=7)).strftime("%Y-%m-%d") + "&enddt=" + NOW.strftime("%Y-%m-%d"), ["hits", "hits"], headers={"User-Agent": "alertsbot radar (github.com/alertsbot/alert)"})
-feed("sec press", "https://www.sec.gov/news/pressreleases.rss", headers={"User-Agent": "alertsbot radar (github.com/alertsbot/alert)"})
-feed("cftc general", "https://www.cftc.gov/RSS/RSSGP/rssgp.xml")
-feed("cftc enforcement", "https://www.cftc.gov/RSS/RSSENF/rssenf.xml")
-feed("doj news", "https://www.justice.gov/news/rss")
-feed("doj press", "https://www.justice.gov/news/rss?type=press_release&m=1")
-feed("fbi press", "https://www.fbi.gov/feeds/national-press-releases/rss.xml")
+    print("fedreg:", r.status_code, type(e).__name__)
+feed("doj press gambling", "https://www.justice.gov/news/rss?type=press_release&m=1&search_api_fulltext=gambling")
 feed("europol", "https://www.europol.europa.eu/cms/api/rss/news")
-feed("interpol", "https://www.interpol.int/en/News-and-Events/News/rss")
-feed("ofac", "https://ofac.treasury.gov/recent-actions/rss.xml")
-feed("ftc", "https://www.ftc.gov/feeds/press-release.xml")
+feed("bing title", "https://www.bing.com/news/search?q=" + urllib.parse.quote("Dana White buys Goated.com crypto casino") + "&format=RSS")
+r = get("https://api.gdeltproject.org/api/v2/doc/doc?query=%22crypto%20casino%22&mode=artlist&maxrecords=20&timespan=180min&format=json")
+print("gdelt:", r.status_code, (r.text or "")[:150].replace("\n", " "))
 
-print("== regulators")
+print("== pages (fixed patterns)")
 for label, url, pat in [
-    ("ukgc news", "https://www.gamblingcommission.gov.uk/news/latest", "/news/article/"),
-    ("ukgc statements", "https://www.gamblingcommission.gov.uk/public-register/public-statements", "/public-statement/detail/"),
-    ("mga news", "https://www.mga.org.mt/news/", "mga.org.mt/.+"),
-    ("mga enforcement", "https://www.mga.org.mt/enforcement-register/", "."),
-    ("cga curacao", "https://www.cga.cw/", "news|notice|press"),
-    ("cga news", "https://www.cga.cw/news", "."),
-    ("kahnawake", "https://www.gamingcommission.ca/news/", "news|press"),
-    ("iom gsc", "https://www.gov.im/categories/business-and-industries/gambling-and-e-gaming/", "."),
-    ("agco news", "https://www.agco.ca/en/news", "/news/"),
-    ("igo operators", "https://igamingontario.ca/en/player/regulated-igaming-market", "."),
-    ("ksa news", "https://kansspelautoriteit.nl/nieuws/", "/nieuws/.+"),
-    ("spelinspektionen", "https://spelinspektionen.se/press/nyhetsarkiv", "nyhetsarkiv/.+"),
-    ("spillemyndigheden", "https://www.spillemyndigheden.dk/nyheder", "/nyheder/.+"),
-    ("lotteritilsynet", "https://lottstift.no/aktuelt/", "/aktuelt/.+|/nyheter/.+"),
-    ("ggl germany", "https://www.gluecksspiel-behoerde.de/de/news", "/news/.+|aktuelles"),
-    ("anj france", "https://anj.fr/actualites", "/actualites/.+|communique"),
-    ("dgoj spain", "https://www.ordenacionjuego.es/novedades", "novedades/.+|noticia"),
-    ("adm italy", "https://www.adm.gov.it/portale/monopoli/giochi", "."),
-    ("srij portugal", "https://www.srij.turismodeportugal.pt/pt/noticias", "noticia"),
-    ("acma blocked", "https://www.acma.gov.au/blocked-gambling-websites", "."),
-    ("acma media", "https://www.acma.gov.au/media-releases", "/articles/|media-release"),
-    ("austrac", "https://www.austrac.gov.au/news-and-media/media-release", "/media-release/|/news-and-media/"),
-    ("pagcor", "https://www.pagcor.ph/press/news.php", "press|news"),
-    ("nj dge", "https://www.njoag.gov/about/divisions-and-offices/division-of-gaming-enforcement-home/", "."),
-    ("mgcb michigan", "https://www.michigan.gov/mgcb/news", "/mgcb/news/"),
-    ("ny ag", "https://ag.ny.gov/press-releases", "/press-release/"),
-    ("ca ag", "https://oag.ca.gov/news", "/news/press-releases/"),
-    ("nevada gcb", "https://www.gaming.nv.gov/about-us/news-and-press-releases/", "."),
-    ("cftc press", "https://www.cftc.gov/PressRoom/PressReleases", "/PressRoom/PressReleases/"),
-    ("cftc filings", "https://www.cftc.gov/IndustryOversight/IndustryFilings/TradingOrganizationProducts", "."),
-    ("anjouan news", "https://anjouangaming.com/news/", "."),
-    ("curacao chronicle", "https://www.curacaochronicle.com/", "gaming|casino|gambling"),
-    ("bitcointalk scam", "https://bitcointalk.org/index.php?board=83.0", "topic="),
+    ("ukgc statements", "https://www.gamblingcommission.gov.uk/public-register/public-statements", "."),
+    ("ukgc enforcement", "https://www.gamblingcommission.gov.uk/news/enforcement-action", "/news/enforcement-action/|/public-register/"),
+    ("ukgc sanctions", "https://www.gamblingcommission.gov.uk/public-register/regulatory-actions", "/public-register/"),
+    ("ksa news", "https://kansspelautoriteit.nl/nieuws/", "nieuws"),
+    ("ksa en", "https://kansspelautoriteit.nl/english/news/", "news"),
+    ("spelinspektionen", "https://www.spelinspektionen.se/press/nyhetsarkiv/", "/press/|nyhet"),
+    ("spelinspektionen en", "https://www.spelinspektionen.se/en/press/", "press|news"),
+    ("spillemyndigheden", "https://www.spillemyndigheden.dk/nyheder", "nyhed"),
+    ("spillemyndigheden en", "https://www.spillemyndigheden.dk/en/news", "/en/news/"),
+    ("anj", "https://anj.fr/", "actualit|communique|presse"),
+    ("anj presse", "https://anj.fr/espace-presse", "."),
+    ("curacao chronicle", "https://www.curacaochronicle.com/", "/post/"),
+    ("cga news", "https://www.cga.cw/news", "/news/"),
+    ("acma", "https://www.acma.gov.au/blocked-gambling-websites", "."),
+    ("agco", "https://www.agco.ca/en/media-centre", "news|media"),
+    ("igo", "https://igamingontario.ca/en/news", "/news/"),
+    ("pagcor", "https://www.pagcor.ph/press/index.php", "press"),
+    ("nevada", "https://www.gaming.nv.gov/", "news|press|notice"),
+    ("mga enforcement", "https://www.mga.org.mt/enforcement-register/", "enforcement"),
+    ("michigan mgcb", "https://www.michigan.gov/mgcb/news", "/mgcb/news/20"),
+    ("arizona adg", "https://gaming.az.gov/news", "/news/"),
+    ("ohio ccc", "https://casinocontrol.ohio.gov/about/news", "news"),
+    ("illinois igb", "https://igb.illinois.gov/news.html", "."),
+    ("maryland", "https://www.mdgaming.com/news/", "/20|press"),
+    ("montana", "https://dojmt.gov/gaming/", "news|press"),
+    ("tennessee swc", "https://www.tn.gov/swc/news.html", "/swc/news/"),
+    ("washington wsgc", "https://www.wsgc.wa.gov/news", "/news/"),
+    ("louisiana", "https://lgcb.dps.louisiana.gov/", "news|press|notice"),
+    ("nysgc", "https://gaming.ny.gov/press-releases", "press|/20"),
+    ("mass ag", "https://www.mass.gov/orgs/office-of-the-attorney-general/news", "/news/"),
+    ("india ed", "https://enforcementdirectorate.gov.in/press-release", "."),
+    ("brazil spa", "https://www.gov.br/fazenda/pt-br/composicao/orgaos/secretaria-de-premios-e-apostas/noticias", "noticias"),
+    ("brazil spa2", "https://www.gov.br/fazenda/pt-br/assuntos/noticias", "/noticias/20"),
+    ("isle of man", "https://www.gov.im/about-the-government/statutory-boards/gambling-supervision-commission/", "news|gambling"),
+    ("gibraltar", "https://www.gibraltar.gov.gi/finance-gaming-and-regulations/remote-gambling", "."),
+    ("serbia", "https://www.uis.gov.rs/", "vest|news"),
+    ("asic", "https://www.asic.gov.au/newsroom/media-releases/", "media-release"),
+    ("thai cib", "https://www.cib.go.th/news", "news"),
 ]:
     page(label, url, pat)
-for label, url in [("mga rss", "https://www.mga.org.mt/feed/"), ("ukgc rss", "https://www.gamblingcommission.gov.uk/rss/news"), ("ksa rss", "https://kansspelautoriteit.nl/rss/nieuws/"),
-                   ("agco rss", "https://www.agco.ca/en/rss.xml"), ("acma rss", "https://www.acma.gov.au/rss.xml"), ("reddit", "https://www.reddit.com/r/gambling/new/.rss"),
-                   ("reddit old", "https://old.reddit.com/r/stakeus/new/.rss"), ("anjouan rss", "https://anjouangaming.com/feed/"), ("kick? none", "https://example.invalid")]:
-    feed(label, url)
-
-print("== on-chain helpers")
-for i in range(6):
-    r = get("https://eth.blockscout.com/api/v2/addresses/0x974CaA59e49682CdA0AD2bbe82983419A2ECC400")
-    print("blockscout paced", i, r.status_code, (r.headers.get("retry-after") or ""), (r.text or "")[:80].replace("\n", " ") if r.status_code != 200 else "")
-    time.sleep(1.5)
-r = get("https://cert.cga.cw/token?id=5")
-print("curacao cert:", r.status_code, len(r.text or ""))
-r = get("https://www.cga.cw/")
-print("cga home:", r.status_code, len(r.text or ""))
-for name, u in [("llama eth", "https://eth.llamarpc.com"), ("publicnode eth", "https://ethereum-rpc.publicnode.com"), ("cloudflare eth", "https://cloudflare-eth.com")]:
-    try:
-        rr = S.post(u, json=[{"jsonrpc": "2.0", "id": i, "method": "eth_getBalance", "params": ["0x974CaA59e49682CdA0AD2bbe82983419A2ECC400", "latest"]} for i in range(50)], timeout=15)
-        print("rpc batch50", name, rr.status_code, len(rr.json()) if rr.status_code == 200 else rr.text[:80])
-    except Exception as e:
-        print("rpc batch50", name, type(e).__name__)
 print("probe done")
