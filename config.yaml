@@ -41,13 +41,17 @@ digest:
   week_min_score: 60         # older stories need this score, or new coverage in the last 48h
   instant_min_score: 85      # AI score for a news story to break through as BREAKING
   max_instant_per_day: 8     # more than this in 24h: the rest wait for the digest
+  lead_min_score: 70         # a new story scoring this or more goes out at once in a quiet "New lead" message
+                             # (no sound, up to max_leads_per_day) instead of waiting for the digest. 0 = off
+  max_leads_per_day: 12
+  max_per_brand: 3           # lines one brand may take in a digest; further stories fold into "+N more on this"
   ai_max_tries: 3            # runs an item waits for a working AI check before the rule filter is used
   fg_pages: [https://www.fairgambling.com/news, https://www.fairgambling.com/spotlight]  # "✅ on FG" marks
 
 # ================================================================ slack
 # Messages also go to Slack when the SLACK_WEBHOOK_URL secret is set (see README).
 slack:
-  send: [instant, digest]    # what goes to Slack: instant (breaking) and/or digest
+  send: [instant, lead, digest]    # what goes to Slack: instant (breaking), lead (quiet early leads), digest
 
 # ================================================================ tokens
 token_rules: {drop_6h_pct: 20, drop_24h_pct: 25}
@@ -151,6 +155,7 @@ outlets:
   discover_per_run: 150     # outlets whose feed address is looked up per run
   threads: 96
   max_age_hours: 48
+  seen_max: 250000          # feed items remembered (oldest unseen dropped first)
   trigger_words: [hack, hacked, exploit, exploited, drained, drain, stolen, breach, attacker, frozen, freeze, seized,
                   withdrawals, insolvent, exit scam, rug pull, arrested, raid, charged, indicted, lawsuit, sued, fined,
                   banned, blocked, license revoked, licence revoked, shut down, offline, outage, bankrupt, investigation,
@@ -161,21 +166,33 @@ outlets:
 # "brand" queries: brand names next to trigger words (HIGH).
 # "queries": generic local searches without brands (LOW unless a brand or hot word appears).
 news:
-  queries_per_run: 120      # Google rotation searches per cycle (on top of the every-cycle searches below)
-  google_gap_s: 1.2         # seconds between Google searches on one connection (bursts get blocked)
-  google_rest_s: 240        # a blocked connection rests this long; proxies in RADAR_PROXIES carry on
-  engines:                  # big names also searched on these every cycle (no Google limits)
-    gdelt: true             # worldwide news index, all languages, updated every 15 minutes
+  # Bing News answers cloud servers in every market and carries the load. Google News allows a server
+  # about 15 searches a minute and then blocks it for a long time, so it gets a small steady share
+  # (each proxy in RADAR_PROXIES adds another share). GDELT refuses cloud servers most of the time.
+  bing_per_run: 110         # Bing rotation searches per cycle (the whole list comes round about every 30 minutes)
+  google_per_run: 10        # Google searches per cycle and connection, paced
+  google_gap_s: 5           # seconds between Google searches on one connection
+  google_rest_s: 900        # after a block Google is left alone this long (remembered between cycles)
+  seen_max: 80000           # headlines remembered (oldest unseen dropped first)
+  engines:
+    bing: true
+    bing_gap_s: 0.25
+    bing_threads: 4
+    gdelt: true             # one group of big names per cycle; rests 30 minutes after a refusal
     gdelt_per_query: 10
     gdelt_minutes: 120
-    gdelt_gap_s: 7
-    bing: true
-    bing_markets: [en-US, en-GB, en-AU, en-IN]
+  # TOP NAMES searched one by one on Bing (US and UK) on every cycle: every fresh headline, newest first.
+  solo_names: [Stake.com, Stake casino, Stake.us, Easygo, Roobet, Rainbet, Shuffle.com, Rollbit, BC.Game, Gamdom,
+               Polymarket, Kalshi, crypto casino, Goated casino, prediction market, sweepstakes casino]
   # BIG NAMES: no keyword filter. Every fresh headline that names one goes to the AI, which decides.
   # Searched every run in the core editions, and in every other edition in rotation (each edition every 1 to 2 runs).
   big_brands: [Stake.com, Stake casino, Stake.us, Easygo, Roobet, Shuffle.com, Rainbet, Rollbit, BC.Game, Gamdom,
                Duel.com, Duelbits, MetaWin, Yeet casino, Kick.com, Polymarket, Kalshi, Cloudbet, BetFury, Bitcasino,
-               Sportsbet.io, 1xBet, Winna, Razed, Thunderpick, "crypto casino", "prediction market", "sweepstakes casino"]
+               Sportsbet.io, 1xBet, Winna, Razed, Thunderpick, "crypto casino", "prediction market", "sweepstakes casino",
+               # casinos FairGambling ranks or partners with, their owners and the companies behind them
+               Goated.com, Goated casino, Thrill.com, Thrill casino, Gamba.com, 500 Casino, SolCasino, Dicey casino,
+               Ed Craven, Bijan Tehrani, Tarek Mansour, Shayne Coplan, Medium Rare N.V., Sweepsteaks Limited,
+               Mirai Kaze, Raw Entertainment B.V., Natural Nine B.V., Bull Gaming N.V., KalshiEX, VGW Holdings]
   big_per_query: 6
   core_editions: [US, GB, AU, IN, DE, ES, BR, TR, FR, IT, NL, PH, CZ, FI, SE]  # big names searched here on every run
   priority: []              # extra fixed searches run every time (US edition)
@@ -189,7 +206,8 @@ news:
   # drops to the bottom, and a story whose date can't be confirmed can't ring as BREAKING (digest only).
   date_check_min_score: 60
   date_max_age_days: 4
-  date_checks_per_run: 12
+  date_checks_per_run: 16
+  date_unsure_max_score: 69   # a story whose date could not be confirmed is listed with a warning, never above this
   exclude_sources: [fairgambling]
   hot_words: [crypto, krypto, kripto, cripto, bitcoin, blockchain, token, คริปโต, 加密, 暗号, 코인, крипто, tether, usdt]
   brands: [Stake.com, Stake casino, Stake.us, Roobet, Shuffle.com, Rainbet, BC.Game, Rollbit, Gamdom, Duelbits,
@@ -266,22 +284,38 @@ forum:
 # ================================================================ pages
 # Regulator and press pages: alert on new links that match the pattern.
 pages:
-  every_minutes: 60
+  every_minutes: 30
   list:
-    - {name: ACMA blocked sites, url: "https://www.acma.gov.au/blocked-gambling-websites", link_pattern: "/articles/|blocked", high: false}
-    - {name: UKGC public statements, url: "https://www.gamblingcommission.gov.uk/public-register/public-statements", link_pattern: "/public-statement/detail/", high: true}
+    # --- regulators (every address below answered from the GitHub servers on 23 Dec 2026)
     - {name: UKGC news, url: "https://www.gamblingcommission.gov.uk/news/latest", link_pattern: "/news/article/", high: false}
-    - {name: Spelinspektionen news, url: "https://spelinspektionen.se/press/nyhetsarkiv", link_pattern: "nyhetsarkiv/.+|forbud|förbud", high: true}
+    - {name: UKGC public statements, url: "https://www.gamblingcommission.gov.uk/public-register/public-statements", link_pattern: "/public-register/public-statements/.+", high: true}
+    - {name: UKGC regulatory actions, url: "https://www.gamblingcommission.gov.uk/public-register/regulatory-actions", link_pattern: "/public-register/regulatory-actions/.+", high: true}
+    - {name: Malta Gaming Authority news, url: "https://www.mga.org.mt/news/", link_pattern: "mga.org.mt/.+", high: false}
+    - {name: Curaçao Gaming Authority news, url: "https://www.cga.cw/news", link_pattern: ".", high: true}
+    - {name: Curaçao Chronicle, url: "https://www.curacaochronicle.com/", link_pattern: "/post/", text_pattern: "gaming|casino|gambl|cga|licen", high: true}
     - {name: Anjouan Gaming news, url: "https://anjouangaming.com/news/", link_pattern: "anjouangaming.com/[^/]+/?$|/news/.+", high: true}
-    - {name: Curaçao Chronicle gaming, url: "https://www.curacaochronicle.com/", link_pattern: "gaming|casino|gambling|cga|lok", high: true}
-    - {name: Kansspelautoriteit news, url: "https://kansspelautoriteit.nl/nieuws/", link_pattern: "/nieuws/.+", high: false}
-    - {name: ANJ news, url: "https://anj.fr/actualites", link_pattern: "/actualites/.+|/communique", high: false}
-    - {name: OFAC recent actions, url: "https://ofac.treasury.gov/recent-actions", link_pattern: "/recent-actions/20", high: false}
-    - {name: Czech police news, url: "https://policie.gov.cz/", link_pattern: "clanek|zprava", high: false}
-    - {name: NY Attorney General, url: "https://ag.ny.gov/press-releases", link_pattern: "/press-release/", high: false}
-    - {name: CFTC press, url: "https://www.cftc.gov/PressRoom/PressReleases", link_pattern: "/PressRoom/PressReleases/", high: false}
-    - {name: Europol news, url: "https://www.europol.europa.eu/media-press/newsroom", link_pattern: "/newsroom/news/", high: false}
     - {name: Anjouan register page, url: "https://anjouangaming.com/public-register/", link_pattern: "enforcement|revoked|suspended|warning", high: true}
+    - {name: Kahnawake Gaming Commission, url: "https://www.gamingcommission.ca/news/", link_pattern: "news|press", high: false}
+    - {name: iGaming Ontario news, url: "https://igamingontario.ca/en/news", link_pattern: "/news/", high: false}
+    - {name: iGaming Ontario operators, url: "https://igamingontario.ca/en/player/regulated-igaming-market", link_pattern: ".", high: false}
+    - {name: Kansspelautoriteit news, url: "https://kansspelautoriteit.nl/nieuws/", link_pattern: "nieuws", high: false}
+    - {name: Lotteritilsynet Norway, url: "https://lottstift.no/aktuelt/", link_pattern: "/aktuelt/.+|/nyheter/.+", high: false}
+    - {name: GGL Germany, url: "https://www.gluecksspiel-behoerde.de/de/news", link_pattern: "/news/.+|aktuelles", high: false}
+    - {name: DGOJ Spain, url: "https://www.ordenacionjuego.es/novedades", link_pattern: "novedades/.+|noticia", high: false}
+    - {name: Brazil finance ministry news, url: "https://www.gov.br/fazenda/pt-br/assuntos/noticias", link_pattern: "/noticias/20", text_pattern: "apostas|bets|jogo|loteri", high: false}
+    - {name: Czech police news, url: "https://policie.gov.cz/", link_pattern: "clanek|zprava", high: false}
+    - {name: Europol news, url: "https://www.europol.europa.eu/media-press/newsroom", link_pattern: "/newsroom/news/", high: false}
+    # --- United States: federal and state
+    - {name: CFTC press, url: "https://www.cftc.gov/PressRoom/PressReleases", link_pattern: "/PressRoom/PressReleases/", high: false}
+    - {name: CFTC product filings, url: "https://www.cftc.gov/IndustryOversight/IndustryFilings/TradingOrganizationProducts", link_pattern: ".", text_pattern: "kalshi|polymarket|qcx|crypto\\.com|nadex|forecast|event|sports|election", high: false}
+    - {name: OFAC recent actions, url: "https://ofac.treasury.gov/recent-actions", link_pattern: "/recent-actions/20", high: false}
+    - {name: NY Attorney General, url: "https://ag.ny.gov/press-releases", link_pattern: "/press-release/", high: false}
+    - {name: California Attorney General, url: "https://oag.ca.gov/news", link_pattern: "/news/press-releases/", high: false}
+    - {name: New Jersey gaming enforcement, url: "https://www.njoag.gov/about/divisions-and-offices/division-of-gaming-enforcement-home/", link_pattern: ".", text_pattern: "order|fine|penalt|complaint|sweepstakes|prediction|illegal|cease|press", high: false}
+    - {name: Michigan Gaming Control Board, url: "https://www.michigan.gov/mgcb/news", link_pattern: "/mgcb/news/", high: false}
+    - {name: Illinois Gaming Board, url: "https://igb.illinois.gov/news.html", link_pattern: ".", text_pattern: "cease|sweepstakes|prediction|illegal|press|notice|statement", high: false}
+    - {name: Washington State Gambling Commission, url: "https://www.wsgc.wa.gov/news", link_pattern: "/news/", high: false}
+    - {name: Nevada Gaming Control Board, url: "https://www.gaming.nv.gov/", link_pattern: "news|press|notice", high: false}
 
 # ================================================================ telegram channels
 # Public channels read through t.me/s/<name>. kind: casino = the casino's own
@@ -315,6 +349,52 @@ telegram_channels:
     - {name: rainbetcom, kind: casino}
     - {name: duelbits, kind: casino}
 
+# ================================================================ X (Twitter)
+# Public accounts read without a login, through the page X serves for embedded timelines. X limits
+# cloud servers by address, so on some hours nothing comes back; the radar then rests and tries again.
+# kind: casino / market = the brand's own account (promo posts are skipped, only posts with news words count),
+# person = founders and executives, security = on-chain investigators, regulator = agencies.
+# Names that do not exist are simply skipped; correct them when you see "empty" grow in the log.
+x_accounts:
+  per_run: 30
+  max_age_hours: 12
+  list:
+    - {name: Stake, kind: casino}
+    - {name: StakeUS, kind: casino}
+    - {name: Shufflecom, kind: casino}
+    - {name: rollbitcom, kind: casino}
+    - {name: Roobet, kind: casino}
+    - {name: Rainbet, kind: casino}
+    - {name: BCGameOfficial, kind: casino}
+    - {name: gamdom, kind: casino}
+    - {name: Duelbits, kind: casino}
+    - {name: KickStreaming, kind: casino}
+    - {name: Polymarket, kind: market}
+    - {name: Kalshi, kind: market}
+    - {name: EdCraven, kind: person}
+    - {name: mansourtarek_, kind: person}
+    - {name: shayne_coplan, kind: person}
+    - {name: danawhite, kind: person}
+    - {name: zachxbt, kind: security}
+    - {name: lookonchain, kind: security}
+    - {name: PeckShieldAlert, kind: security}
+    - {name: CertiKAlert, kind: security}
+    - {name: CFTCgov, kind: regulator}
+    - {name: GamRegGB, kind: regulator}
+
+# ================================================================ courts and filings
+# Primary documents, often days before any outlet writes them up.
+# recap: searches of CourtListener's archive of US federal court dockets, newest cases first, one search
+# per cycle (the search is slow). Keep each search short: long OR lists time out.
+# federal_register: US government rules and notices (CFTC, Treasury, FinCEN), checked every 2 hours.
+courts:
+  recap_per_run: 1
+  max_age_days: 10
+  recap: [Kalshi, KalshiEX, Polymarket, Blockratize, '"Stake.us"', Sweepsteaks, Easygo, '"sweepstakes casino"',
+          '"crypto casino"', Roobet, Rollbit, '"VGW" OR "Chumba"', '"prediction market"', '"event contracts"',
+          '"online casino" cryptocurrency']
+  federal_register: ['"event contracts"', '"prediction market"', '"sweepstakes" gaming', '"online gambling"']
+
 # ================================================================ solana
 # Solana wallets come from wallets.csv / the private secrets with chain "solana".
 solana:
@@ -328,7 +408,9 @@ ai:
   model: claude-haiku-5-5
   max_items: 400    # judged per run, big names first; the rest wait for the next run
   batch_size: 25    # items per AI call (small batches never get cut off)
-  judge_minor: false        # items the keyword filter calls off-beat are counted, not sent to the AI
+  judge_minor: auto         # items the keyword filter doubts: auto = also shown to the AI while this month's spend
+                            # is below half of the budget so far (true = always, false = never)
+  minor_per_run: 60
   monthly_budget_usd: 15    # past this: only big names are judged. Past 1.3x: the AI pauses until next month
   price_in: 0.10            # USD per million tokens, Claude Haiku 5.5 (platform.claude.com/docs pricing)
   price_out: 0.50

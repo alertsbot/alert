@@ -78,6 +78,49 @@ def norm_domain(d):
     return d[4:] if d.startswith("www.") else d
 
 
+def warming(st, t, minutes=20):
+    """True for the first minutes after the memory format changed: during that time only items with a
+    date from the last 3 hours raise alerts, so nothing old comes back as new while the lists refill."""
+    if st.get("v") != 2:
+        st["v"] = 2
+        if st.get("seen"):
+            st["warm_until"] = iso(t + dt.timedelta(minutes=minutes))
+    w = st.get("warm_until")
+    if w and t < parse_iso(w):
+        return True
+    st.pop("warm_until", None)
+    return False
+
+
+class Seen:
+    """Keys already handled, oldest first. A key that shows up again moves to the back, so the keys
+    dropped when the list is full are always the ones not seen for the longest time. (The old code
+    kept a plain set and cut it at random, so items still sitting in a feed came back as new.)"""
+
+    def __init__(self, items=()):
+        self.d = dict.fromkeys(items or ())
+
+    def __contains__(self, k):
+        if k in self.d:
+            self.d[k] = self.d.pop(k)
+            return True
+        return False
+
+    def add(self, k):
+        self.d.pop(k, None)
+        self.d[k] = None
+
+    def __bool__(self):
+        return bool(self.d)
+
+    def __len__(self):
+        return len(self.d)
+
+    def tail(self, n=None):
+        ks = list(self.d)
+        return ks[-n:] if n else ks
+
+
 def rotate(items, st, key, n):
     """Return the next n items from a list, wrapping around, and move the cursor."""
     if not items:
@@ -99,6 +142,10 @@ class Budget:
         return self.left() > need
 
 
+class Resting(Exception):
+    """The host refused this server several times in a row and is being left alone for a few hours."""
+
+
 class Http:
     def __init__(self):
         self.s = requests.Session()
@@ -110,6 +157,31 @@ class Http:
     HOST_LIMIT = {"blockscout.com": 3, "explorer.etherlink.com": 2, "api.etherscan.io": 4, "apilist.tronscanapi.com": 3,
                   "api.trongrid.io": 4, "api.gdeltproject.org": 1}
     _sems, _sem_lock = {}, threading.Lock()
+    # Hosts that turn cloud servers away with a bot check. After 5 refusals in a row the host is left
+    # alone for 6 hours (remembered between runs) instead of burning 40 seconds of every cycle on it.
+    BREAKER = ("blockscout.com", "cert.cga.cw", "reddit.com")
+    REST_HOURS = 6
+
+    def resting(self, url_or_host):
+        host = urllib.parse.urlparse(url_or_host).netloc or url_or_host
+        key = next((h for h in self.BREAKER if host == h or host.endswith("." + h)), None)
+        return key if key and time.time() < getattr(self, "rest", {}).get(key, 0) else None
+
+    def _note(self, url, status):
+        host = urllib.parse.urlparse(url).netloc
+        key = next((h for h in self.BREAKER if host == h or host.endswith("." + h)), None)
+        if not key:
+            return
+        with self._sem_lock:
+            self.__dict__.setdefault("rest", {})
+            st = self.__dict__.setdefault("strikes", {})
+            if status in (403, 429, 522, 523, 0):
+                st[key] = st.get(key, 0) + 1
+                if st[key] >= 5:
+                    self.rest[key] = time.time() + self.REST_HOURS * 3600
+            elif status < 400:
+                st[key] = 0
+                self.rest.pop(key, None)
 
     def _sem(self, url):
         host = urllib.parse.urlparse(url).netloc
@@ -125,13 +197,20 @@ class Http:
         """GET with a per-host limit on parallel requests for APIs that throttle, and one polite
         retry after a 429 or 503 (waiting for Retry-After, at most 4 seconds)."""
         kw.setdefault("timeout", TIMEOUT)
+        if self.resting(url):
+            raise Resting(urllib.parse.urlparse(url).netloc)
         sem = self._sem(url)
         for attempt in range(2 if retry else 1):
-            if sem:
-                with sem:
+            try:
+                if sem:
+                    with sem:
+                        r = self.s.get(url, **kw)
+                else:
                     r = self.s.get(url, **kw)
-            else:
-                r = self.s.get(url, **kw)
+            except requests.RequestException:
+                self._note(url, 0)
+                raise
+            self._note(url, r.status_code)
             if r.status_code not in (429, 503) or not retry or attempt:
                 return r
             try:
@@ -183,7 +262,11 @@ ERRORS = {}
 def log(*a):
     """In quiet mode (public repo) only error counts are printed, never names,
     addresses or alert text."""
-    msg = " ".join(str(x) for x in a)
+    msg = re.sub(r"(apikey|api_key|key|token)=[^&\s]+", r"\1=...", " ".join(str(x) for x in a))
+    if "Resting" in msg or "is resting" in msg:
+        with LOCK:
+            ERRORS["resting:" + msg.split(":")[0].split(" ")[0]] = 1
+        return
     if QUIET:
         k = msg.split(":")[0].split(" ")[0]
         m = re.search(r"\b([45]\d\d) (?:Client|Server) Error|(Timeout|ConnectionError|SSLError|JSONDecodeError|ChunkedEncodingError|rate limited)", msg)
@@ -393,24 +476,91 @@ def load_wallets(cfg, state, base_dir="."):
     return ws, disc
 
 
+ETHERSCAN_CHAIN = {"eth": 1, "polygon": 137, "bsc": 56, "arbitrum": 42161, "base": 8453, "optimism": 10}
+NATIVE_IS_ETH = {"eth", "arbitrum", "base", "optimism"}
+BALANCE_OF = "0x70a08231"
+
+
+def wallets_usd_rpc(http, chain, addresses, eth_usd):
+    """Balances of many wallets in a few requests, straight from the chain's public node: the coin itself
+    (priced on chains where it is ETH) and the main stablecoins and WETH. {address: (usd, parts)}.
+    The explorers this used to rely on now turn cloud servers away."""
+    toks = list(MAJOR.get(chain, {}).items())
+    calls = []
+    for a in addresses:
+        calls.append((a, None, {"method": "eth_getBalance", "params": [a, "latest"]}))
+        for tok, _ in toks:
+            calls.append((a, tok, {"method": "eth_call", "params": [{"to": tok, "data": BALANCE_OF + pad(a)[2:]}, "latest"]}))
+    out = {a: [0.0, {}] for a in addresses}
+    bad = set()
+    for k in range(0, len(calls), 45):
+        chunk = calls[k:k + 45]
+        body = [dict(c, jsonrpc="2.0", id=i) for i, (_, _, c) in enumerate(chunk)]
+        r = http.post(RPC[chain], json=body, timeout=15)
+        r.raise_for_status()
+        got = {x.get("id"): x for x in r.json()} if isinstance(r.json(), list) else {}
+        for i, (a, tok, _) in enumerate(chunk):
+            x = got.get(i)
+            if not x or "result" not in x:
+                bad.add(a)
+                continue
+            try:
+                raw = int(x["result"], 16) if x["result"] not in ("0x", "", None) else 0
+            except (TypeError, ValueError):
+                bad.add(a)
+                continue
+            if tok is None:
+                usd, sym = (raw / 1e18 * eth_usd if chain in NATIVE_IS_ETH else 0.0), "native"
+            else:
+                sym, dec, px = MAJOR[chain][tok]
+                usd = raw / 10 ** dec * (px if px is not None else eth_usd)
+            if usd > 1:
+                out[a][0] += usd
+                out[a][1][sym] = out[a][1].get(sym, 0) + usd
+    return {a: (v[0], v[1]) for a, v in out.items() if a not in bad}
+
+
 def check_wallets(cfg, state, http, t, budget=None, base_dir="."):
     alerts = []
     st = state.setdefault("wallets", {})
     pinned, disc = load_wallets(cfg, state, base_dir)
     # leads (stolen money, frozen funds) every run; the long list of casino wallets in rotation
     always = [w for w in pinned if w.get("kind") == "parked"]
-    rest = [w for w in pinned if w.get("kind") != "parked" and w["chain"] in BLOCKSCOUT] + [w for w in disc if w["chain"] in BLOCKSCOUT]
+    ok_chain = lambda w: w["chain"] in RPC or w["chain"] in BLOCKSCOUT
+    rest = [w for w in pinned if w.get("kind") != "parked" and ok_chain(w)] + [w for w in disc if ok_chain(w)]
     batch = always + rotate(rest, state.setdefault("cursors", {}), "wallets", cfg.get("wallets_per_run", 60))
     trx_usd = trx_price(http) if any(w["chain"] == "tron" for w in batch) else 0
+    # balances straight from the chain, hundreds of wallets per request
+    by_chain, rpc_res = {}, {}
+    for w in batch:
+        if w["chain"] in RPC:
+            by_chain.setdefault(w["chain"], []).append(w["address"])
+    eth_usd = 0.0
+    if by_chain:
+        try:
+            eth_usd = eth_price(http)
+        except Exception as e:
+            log(f"wallet price: {e}")
+    for chain, addrs in by_chain.items():
+        if not eth_usd or (budget and not budget.ok(10)):
+            break
+        try:
+            for a, v in wallets_usd_rpc(http, chain, list(dict.fromkeys(addrs)), eth_usd).items():
+                rpc_res[(chain, a)] = v
+        except Exception as e:
+            log(f"wallet rpc {chain}: {e}")
 
     def one(w):
+        if w["chain"] in RPC:
+            v = rpc_res.get((w["chain"], w["address"]))
+            return (w, v, None) if v is not None else (w, None, "budget")
         if budget and not budget.ok(3):
             return w, None, "budget"
         try:
             if w["chain"] == "tron":
                 return w, wallet_usd_tron(http, w["address"], trx_usd), None
             if w["chain"] not in BLOCKSCOUT:
-                return w, None, "budget"  # polygon/bsc wallets are covered by the chain watcher
+                return w, None, "budget"
             return w, wallet_usd_blockscout(http, w["chain"], w["address"]), None
         except Exception as e:
             return w, None, e
@@ -425,6 +575,9 @@ def check_wallets(cfg, state, http, t, budget=None, base_dir="."):
             continue
         usd, parts = res
         rec = st.get(key, {"hist": []})
+        src = "rpc" if w["chain"] in RPC else "explorer"
+        if rec.get("src") != src:
+            rec["hist"], rec["src"] = [], src  # a different way of reading the balance: start a new history
         hist = [h for h in rec.get("hist", []) if t - parse_iso(h[0]) < dt.timedelta(hours=24)]
         prev = hist[-1][1] if hist else None
         peak = max([h[1] for h in hist] + [usd])
@@ -436,7 +589,7 @@ def check_wallets(cfg, state, http, t, budget=None, base_dir="."):
         label = f"{w['name']} ({w['chain']} {w['address'][:8]}…{w['address'][-4:]})"
         parts_txt = ", ".join(f"{k} ${v:,.0f}" for k, v in sorted(parts.items(), key=lambda x: -x[1])[:4])
         link = (f"https://tronscan.org/#/address/{w['address']}" if w["chain"] == "tron"
-                else f"{BLOCKSCOUT.get(w['chain'], '')}/address/{w['address']}")
+                else f"{EXPLORER.get(w['chain']) or BLOCKSCOUT.get(w['chain'], '')}/address/{w['address']}")
         if w.get("kind") == "parked":
             moved = prev - usd
             if moved >= max(float(w.get("min_usd", 25000)), 0.05 * prev):
@@ -447,7 +600,22 @@ def check_wallets(cfg, state, http, t, budget=None, base_dir="."):
             if peak > 0 and fall >= float(w.get("min_usd", 250000)) and fall / peak * 100 >= w.get("drop_pct", 60):
                 if rec.get("alerted") and t - parse_iso(rec["alerted"]) < dt.timedelta(hours=6):
                     continue
-                if w["chain"] in BLOCKSCOUT:
+                if w["chain"] in RPC:
+                    # read once more from the chain before ringing: one odd answer must never page anyone
+                    try:
+                        time.sleep(2)
+                        usd2, parts2 = wallets_usd_rpc(http, w["chain"], [w["address"]], eth_usd)[w["address"]]
+                    except Exception as e:
+                        log(f"wallet {w['name']}: drain check failed: {e}")
+                        rec["hist"] = rec["hist"][:-1]
+                        continue
+                    if (peak - usd2) / peak * 100 < w.get("drop_pct", 60):
+                        rec["hist"] = [[iso(t), round(usd2, 2)]]
+                        continue
+                    usd, fall, parts_txt = usd2, peak - usd2, ", ".join(
+                        f"{k} ${v:,.0f}" for k, v in sorted(parts2.items(), key=lambda x: -x[1])[:4])
+                    parts_txt += ". Confirmed on a second read from the chain"
+                elif w["chain"] in BLOCKSCOUT:
                     # A drop in the reading alone is not a drain: explorers sometimes return a
                     # half-empty balance. Read again and check the money actually went out.
                     try:
@@ -477,6 +645,8 @@ def discover_wallets(cfg, state, http, t, budget=None):
     wallets are kept. A full pass over ~200 names x 5 chains takes about a day."""
     found = state.setdefault("discovered_wallets", {})
     before = len(found)
+    if http.resting("eth.blockscout.com"):
+        raise Resting("block explorer")
     skip = re.compile(r"deposit address|staking|token|deployer|competition|nft|airdrop|\.eth$", re.I)
     pairs = [(c, b) for b in cfg.get("wallet_brands", []) for c in cfg.get("discover_chains", ["eth"]) if c in BLOCKSCOUT]
     for chain, brand in rotate(pairs, state.setdefault("cursors", {}), "discover", cfg.get("discover_per_run", 40)):
@@ -515,17 +685,17 @@ def check_freezes(cfg, state, http, t, budget=None):
     min_batch = rules.get("min_batch", 3)
     big = rules.get("big_single_usd", 1_000_000)
     st = state.setdefault("freezes", {"seen": []})
-    seen = set(st.get("seen", []))
+    seen = Seen(st.get("seen", []))
     try:
         items = http.json("https://stablescan.achivx.com/v1/freezes/acts?limit=200")["items"]
     except Exception as e:
         log(f"freezes: {e}")
         return []
     first_run = not st.get("seen")
-    new = [x for x in items if x["action"] in ("freeze", "seize") and f"{x['tx_hash']}:{x['subject']}" not in seen]
+    new = [x for x in items if x["action"] in ("freeze", "seize") and f"{x['tx_hash']}:{x['subject']}" not in seen.d]
     for x in items:
         seen.add(f"{x['tx_hash']}:{x['subject']}")
-    st["seen"] = list(seen)[-3000:]
+    st["seen"] = seen.tail(6000)
     if first_run or not new:
         return []
 
@@ -1016,6 +1186,8 @@ def bing_news(http, query, mkt="en-US"):
     if r.status_code == 429:
         raise RuntimeError("rate limited")
     r.raise_for_status()
+    if "<rss" not in r.text[:800] and "<item>" not in r.text:
+        raise RuntimeError("no feed in answer")  # a block page instead of results
     out = []
     for m in re.finditer(r"<item>(.*?)</item>", r.text, re.S):
         it = m.group(1)
@@ -1033,8 +1205,8 @@ def bing_news(http, query, mkt="en-US"):
 
 
 def extra_engines(cfg, http, state, eds, budget=None):
-    """Big names on GDELT (worldwide, all languages) and Bing News, every run.
-    Returns results in the same shape as the Google searches."""
+    """GDELT (worldwide index, all languages): one group of big names per cycle. It refuses most cloud
+    servers with a rate-limit answer, so it is a bonus when it works, never relied on."""
     ncfg = cfg.get("news", {})
     names = ncfg.get("big_brands", [])
     res = []
@@ -1043,38 +1215,20 @@ def extra_engines(cfg, http, state, eds, budget=None):
         lang_ed.setdefault(ed["lang"].split("-")[0], i)
     us = lang_ed.get("en", 0)
     ecfg = ncfg.get("engines", {}) or {}
-    if ecfg.get("gdelt", True):
+    st = state.setdefault("news", {})
+    if ecfg.get("gdelt", True) and names and not (st.get("gdelt_rest") and now() < parse_iso(st["gdelt_rest"])):
         size = ecfg.get("gdelt_per_query", 10)
-        for k in range(0, len(names), size):
-            if budget and not budget.ok(25):
-                break
+        groups = [names[k:k + size] for k in range(0, len(names), size)]
+        for grp in rotate(groups, state.setdefault("cursors", {}), "gdelt", 1):
             try:
-                items = gdelt(http, names[k:k + size], ecfg.get("gdelt_minutes", 120))
-                for it in items:
+                for it in gdelt(http, grp, ecfg.get("gdelt_minutes", 120)):
                     if it["source"]:
                         it["title"] += " - " + it["source"]
                     res.append(((lang_ed.get(it.pop("lang", ""), us), "gdelt", "big"), [it]))
             except Exception as ex:
+                if "rate limited" in str(ex):
+                    st["gdelt_rest"] = iso(now() + dt.timedelta(minutes=ecfg.get("gdelt_rest_min", 30)))
                 log(f"gdelt: {ex}")
-            time.sleep(ecfg.get("gdelt_gap_s", 5.5))  # GDELT asks for one request every 5 seconds
-    if ecfg.get("bing", True):
-        mkts = ecfg.get("bing_markets", ["en-US", "en-GB", "en-AU", "en-IN"])
-        size = ncfg.get("big_per_query", 6)
-        jobs = [(m, " OR ".join(f'"{n}"' for n in names[k:k + size])) for m in mkts for k in range(0, len(names), size)]
-
-        def one(job):
-            m, q = job
-            if budget and not budget.ok(15):
-                return job, []
-            try:
-                return job, bing_news(http, q, m)
-            except Exception as ex:
-                log(f"bing: {ex}")
-                return job, []
-        with ThreadPoolExecutor(4) as ex:
-            for (m, q), items in ex.map(one, jobs):
-                e = next((i for i, ed in enumerate(eds) if ed.get("lang") == m), us)
-                res.append(((e, q, "big"), items))
     return res
 
 
@@ -1118,69 +1272,100 @@ def big_jobs(ncfg):
     return out
 
 
+def bing_market(ed):
+    lang = ed.get("lang", "en").split("-")[0]
+    return f"{ {'no': 'nb', 'tl': 'fil'}.get(lang, lang) }-{ed.get('country', 'US')}"
+
+
 def check_news(cfg, state, http, t, budget=None):
+    """News searches. Bing News carries the load: it answers from cloud servers without limits we have hit,
+    in every market, so the whole list of searches comes round about twice an hour and the big names are
+    searched one by one on every cycle. Google News only allows a server about 15 searches a minute and
+    then blocks it for a long time, so it gets a small, steady share (more with proxies), and a block is
+    remembered between cycles instead of being hammered. GDELT refuses cloud servers; one try per cycle."""
     ncfg = cfg.get("news", {})
     st = state.setdefault("news", {"seen": []})
-    seen = set(st.get("seen", []))
+    seen = Seen(st.get("seen", []))
     first_run = not seen
-    eds_all = ncfg.get("editions", [])
+    warm = warming(st, t)
+    eds = ncfg.get("editions", [])
     core = set(ncfg.get("core_editions", ["US", "GB"]))
     big = big_jobs(ncfg)
-    big_core = [j for j in big if eds_all[j[0]].get("country") in core]
-    big_rest = [j for j in big if eds_all[j[0]].get("country") not in core]
-    jobs = big_rest + news_jobs(ncfg, cfg.get("wallet_brands", []))
+    big_core = [j for j in big if eds[j[0]].get("country") in core]
+    big_rest = [j for j in big if eds[j[0]].get("country") not in core]
+    us = next((i for i, ed in enumerate(eds) if ed.get("country") == "US"), 0)
+    gb = next((i for i, ed in enumerate(eds) if ed.get("country") == "GB"), us)
     cursors = state.setdefault("cursors", {})
-    start = cursors.get("news", 0) % len(jobs) if jobs else 0
-    rot = rotate(jobs, cursors, "news", ncfg.get("queries_per_run", 40))
-    batch = rot
-    # big names in the core editions and any fixed priority searches run every time, ahead of the rotation
-    us = next((i for i, ed in enumerate(eds_all) if ed.get("country") == "US"), 0)
-    batch = big_core + [(us, q, "brand") for q in ncfg.get("priority", [])] + batch
-    eds = ncfg.get("editions", [])
     exclude = [x.lower() for x in ncfg.get("exclude_sources", [])]
     hot = re.compile("|".join(re.escape(b.lower()) for b in ncfg.get("brands", []) + ncfg.get("hot_words", [])), re.I)
     topic_re_news = outlet_terms(cfg)[2]
-    stop = threading.Event()
-    lanes = Lanes(ncfg.get("google_gap_s", 1.2), ncfg.get("google_rest_s", 240))
+    rotation = big_rest + news_jobs(ncfg, cfg.get("wallet_brands", []))
+    results = []
+    stats = {"bing": 0, "bing_fail": 0, "google": 0}
 
-    def run(job):
+    # ---- Bing: top names one by one (every cycle), then the rotation
+    ecfg = ncfg.get("engines", {}) or {}
+    solo = [(e, f'"{n}"' if " " in n or "." in n else n, "big") for n in ncfg.get("solo_names", []) for e in dict.fromkeys((us, gb))]
+    bing_batch = []
+    if ecfg.get("bing", True) and not (st.get("bing_rest") and t < parse_iso(st["bing_rest"])):
+        bing_batch = solo + [(us, q, "brand") for q in ncfg.get("priority", [])] \
+            + rotate(big_core + rotation, cursors, "news_bing", ncfg.get("bing_per_run", 110))
+    fails = [0]
+    gap = ecfg.get("bing_gap_s", 0.25)
+
+    def run_bing(job):
         e, q, kind = job
-        if stop.is_set() or (budget and not budget.ok(TIMEOUT + 2)):
-            return job, []
-        ed = eds[e]
+        if fails[0] >= 6 or (budget and not budget.ok(14)):
+            return job, None
+        time.sleep(gap)
         try:
-            return job, gnews(http, q, ed["lang"], ed["country"], ed.get("ceid"), lanes)
+            return job, bing_news(http, q, bing_market(eds[e]))
         except Exception as ex:
-            if "rate limited" in str(ex):
-                stop.set()
-                log("newslimit: google rate limited")
-            log(f"news {ed['lang']}: {ex}")
-            return job, []
-
-    done = set()
-
-    def run_mark(job):
-        out = run(job)
-        if not stop.is_set() and (not budget or budget.ok(0)):
-            done.add(id(job))
-        return out
+            fails[0] += 1
+            log(f"bing: {ex}")
+            return job, None
 
     with ThreadPoolExecutor(2) as pool:
         extra = pool.submit(extra_engines, cfg, http, state, eds, budget)
-        with ThreadPoolExecutor(ncfg.get("threads", 4)) as ex:
-            results = list(ex.map(run_mark, batch))
+        with ThreadPoolExecutor(ecfg.get("bing_threads", 4)) as ex:
+            for job, items in ex.map(run_bing, bing_batch):
+                if items is None:
+                    stats["bing_fail"] += 1
+                    continue
+                stats["bing"] += 1
+                results.append((job, items))
+        # ---- Google: a small paced share, one connection (plus one per proxy)
+        lanes = Lanes(ncfg.get("google_gap_s", 5), ncfg.get("google_rest_s", 900))
+        g_batch = []
+        if not (st.get("google_rest") and t < parse_iso(st["google_rest"])):
+            g_batch = rotate(big_core + rotation, cursors, "news_google", ncfg.get("google_per_run", 10) * len(lanes.lanes))
+        for n, job in enumerate(g_batch):
+            if budget and not budget.ok(TIMEOUT + 6):
+                cursors["news_google"] = (cursors.get("news_google", 0) - (len(g_batch) - n)) % max(1, len(big_core + rotation))
+                break
+            e, q, kind = job
+            try:
+                results.append((job, gnews(http, q, eds[e]["lang"], eds[e]["country"], eds[e].get("ceid"), lanes)))
+                stats["google"] += 1
+            except Exception as ex:
+                if "rate limited" in str(ex):
+                    st["google_rest"] = iso(t + dt.timedelta(seconds=ncfg.get("google_rest_s", 900)))
+                    cursors["news_google"] = (cursors.get("news_google", 0) - (len(g_batch) - n)) % max(1, len(big_core + rotation))
+                    log("newslimit: google rate limited")
+                    break
+                log(f"news {eds[e]['lang']}: {ex}")
         try:
             more = extra.result()
         except Exception as ex2:
             log(f"engines: {type(ex2).__name__}")
             more = []
-    print(f"news engines: {sum(len(i) for _, i in more)} items from GDELT and Bing")
+    if fails[0] >= 6:
+        st["bing_rest"] = iso(t + dt.timedelta(minutes=15))
     results += more
-    # searches skipped by a rate limit or the time budget are not lost: the rotation restarts at the first one
-    skipped = next((i for i, j in enumerate(rot) if id(j) not in done), None)
-    if skipped is not None and jobs:
-        cursors["news"] = (start + skipped) % len(jobs)
-    print(f"news searches: {len(done)} of {len(batch)} done, rotation {len(jobs)}")
+    print(f"news searches: bing {stats['bing']} of {len(bing_batch)} ({stats['bing_fail']} failed), google {stats['google']} of {len(g_batch)}, "
+          f"other engines {sum(len(i) for _, i in more)} items, rotation {len(rotation)}")
+    if bing_batch and not stats["bing"] and not stats["google"]:
+        raise RuntimeError("no news search engine answered")
     alerts = []
     learned = state.setdefault("learned_outlets", {})
     for (e, q, kind), items in results:
@@ -1198,15 +1383,18 @@ def check_news(cfg, state, http, t, budget=None):
             if any(x in (it["source"] or "").lower() for x in exclude):
                 continue
             try:
-                if t - parsedate_to_datetime(it["date"]) > dt.timedelta(hours=ncfg.get("max_age_hours", 36)):
-                    continue
+                age = t - parsedate_to_datetime(it["date"])
             except Exception:
-                pass
+                age = None
+            if age is not None and age > dt.timedelta(hours=ncfg.get("max_age_hours", 36)):
+                continue
+            if warm and (age is None or age > dt.timedelta(hours=3)):
+                continue
             if kind == "harvest" and not hot.search(it["title"]) and not topic_re_news.search(it["title"]):
                 continue
             level = HIGH if kind in ("brand", "big") or hot.search(it["title"]) else LOW
             alerts.append(Alert(level, "news", f"n:{k}", f"[{ed['lang']}] {it['title']} ({it['date'][5:16]}) {it['link']}"))
-    st["seen"] = list(seen)[-8000:]
+    st["seen"] = seen.tail(ncfg.get("seen_max", 80000))
     return alerts
 
 
@@ -1218,25 +1406,54 @@ TROUBLE_RE = re.compile(r"scam|not pay|won.?t pay|withdraw|locked|frozen|confisc
                         r"rigged|closed|shut|disappear|stole|stolen|refus|ban+ed|blocked|missing|lost", re.I)
 
 
+def ninjastic_topics(http, board):
+    """New threads on a BitcoinTalk board from the Ninjastic archive (it mirrors every post within minutes).
+    Used when BitcoinTalk itself answers a cloud server with a bot check. [(topic id, title)], newest first."""
+    d = http.json(f"https://api.ninjastic.space/posts?board={board}&limit=100", timeout=15)
+    data = d.get("data") or {}
+    rows = data.get("posts") if isinstance(data, dict) else data
+    out, seen_t = [], set()
+    for r in rows or []:
+        title, tid = str(r.get("title") or "").strip(), str(r.get("topic_id") or "")
+        if not tid or tid in seen_t or re.match(r"^re\s*:", title, re.I):
+            continue  # replies: only a thread's opening post names a new story
+        seen_t.add(tid)
+        out.append((tid, title))
+    return out
+
+
 def check_forum(cfg, state, http, t, budget=None):
     fcfg = cfg.get("forum", {})
     st = state.setdefault("forum", {"seen": [], "hits": {}})
-    seen = set(st.get("seen", []))
+    seen = Seen(st.get("seen", []))
     first_run = not seen
     brands = [b.lower() for b in fcfg.get("brands", [])]
     brand_res = [(b, re.compile(r"(?<![a-z0-9])" + re.escape(b) + r"(?![a-z0-9])")) for b in brands]
     words = re.compile("|".join(fcfg.get("words", ["withdraw", "scam", "hack", "frozen", "rigged"])), re.I)
     alerts = []
+    got_any = False
     for board in fcfg.get("boards", [83]):
         bid, pages = (board, 1) if isinstance(board, int) else (board["id"], board.get("pages", 1))
         for p in range(pages):
-            try:
-                h = http.get(f"https://bitcointalk.org/index.php?board={bid}.{p * 40}", timeout=12).text
-            except Exception as e:
-                log(f"forum {bid}: {e}")
-                continue
-            time.sleep(1)
-            for tid, title in TOPIC_RE.findall(h):
+            topics = []
+            if not st.get("direct_blocked") or t - parse_iso(st["direct_blocked"]) > dt.timedelta(hours=6):
+                try:
+                    h = http.get(f"https://bitcointalk.org/index.php?board={bid}.{p * 40}", timeout=12).text
+                    topics = TOPIC_RE.findall(h)
+                    if topics:
+                        st.pop("direct_blocked", None)
+                    else:
+                        st["direct_blocked"] = iso(t)  # a bot check instead of the board: use the archive for a while
+                except Exception as e:
+                    log(f"forum {bid}: {e}")
+                time.sleep(1)
+            if not topics and p == 0:
+                try:
+                    topics = ninjastic_topics(http, bid)
+                except Exception as e:
+                    log(f"forum archive {bid}: {e}")
+            got_any = got_any or bool(topics)
+            for tid, title in topics:
                 title = html.unescape(title).strip()
                 if tid in seen:
                     continue
@@ -1266,11 +1483,30 @@ def check_forum(cfg, state, http, t, budget=None):
                     alerts.append(Alert(level, "forum", f"bt:{tid}", f"BitcoinTalk: {title}{extra} {url}"))
                 else:
                     alerts.append(Alert(LOW, "forum", f"bt:{tid}", f"BitcoinTalk: {title} {url}"))
-    st["seen"] = list(seen)[-6000:]
+    st["seen"] = seen.tail(12000)
+    if not got_any:
+        raise RuntimeError("forum boards could not be read")
     return alerts
 
 
 # ---------------------------------------------------------------- pages
+def page_links(p, h):
+    """Links on a watched page: the address or the link text must match link_pattern and, when the page
+    has one, text_pattern too (for busy pages where only some links are on the beat)."""
+    rx = re.compile(p.get("link_pattern", "."), re.I)
+    tx = re.compile(p["text_pattern"], re.I) if p.get("text_pattern") else None
+    links, got = [], set()
+    for _, href, text in re.findall(r"""<a\b[^>]*?\bhref=(["'])([^"'#]+)\1[^>]*>(.*?)</a>""", h, re.S | re.I):
+        text = re.sub(r"<[^>]+>|\s+", " ", html.unescape(text)).strip()
+        full = urllib.parse.urljoin(p["url"], html.unescape(href))
+        if full in got or not full.startswith("http"):
+            continue
+        if (rx.search(full) or rx.search(text)) and (not tx or tx.search(text) or tx.search(full)):
+            got.add(full)
+            links.append((full, text[:140]))
+    return links
+
+
 def check_pages(cfg, state, http, t, budget=None):
     """Regulator and enforcement pages: alert on new links."""
     pcfg = cfg.get("pages", {})
@@ -1291,13 +1527,7 @@ def check_pages(cfg, state, http, t, budget=None):
     for p, h in results:
         if not h:
             continue
-        rx = re.compile(p.get("link_pattern", "."), re.I)
-        links = []
-        for href, text in re.findall(r'<a[^>]+href="([^"#]+)"[^>]*>(.*?)</a>', h, re.S | re.I):
-            text = re.sub(r"<[^>]+>|\s+", " ", html.unescape(text)).strip()
-            full = urllib.parse.urljoin(p["url"], href)
-            if rx.search(full) or rx.search(text):
-                links.append((full, text[:140]))
+        links = page_links(p, h)
         old = set(st.get(p["name"], []))
         cur = {l for l, _ in links}
         if old:
@@ -1307,6 +1537,73 @@ def check_pages(cfg, state, http, t, budget=None):
                         f"{p['name']}: new item: {txt or l} {l}"))
                     old.add(l)
         st[p["name"]] = sorted(old | cur)[-1500:]
+    return alerts
+
+
+# ---------------------------------------------------------------- courts and filings
+def check_courts(cfg, state, http, t, budget=None):
+    """Primary documents, before any outlet writes them up:
+    - new US federal court cases naming a watched company (CourtListener's RECAP archive of PACER dockets),
+    - new Federal Register documents (CFTC, FinCEN, Treasury rules and notices) on the beat.
+    One search per cycle in rotation, because the court search is slow."""
+    ccfg = cfg.get("courts", {}) or {}
+    st = state.setdefault("courts", {"seen": []})
+    seen = Seen(st.get("seen", []))
+    alerts = []
+    cur = state.setdefault("cursors", {})
+    for q in rotate(ccfg.get("recap", []), cur, "recap", ccfg.get("recap_per_run", 1)):
+        if budget and not budget.ok(35):
+            break
+        qk = hashlib.sha1(q.encode()).hexdigest()[:8]
+        first = qk not in st.setdefault("queries", [])
+        try:
+            r = http.get("https://www.courtlistener.com/feed/search/?q=" + urllib.parse.quote(q) + "&type=r&order_by=dateFiled+desc",
+                         retry=False, timeout=ccfg.get("timeout_s", 30))
+            r.raise_for_status()
+            items = parse_feed(r.text)
+        except Exception as e:
+            log(f"courts: {type(e).__name__}")
+            continue
+        if not items:
+            continue
+        st["queries"] = (st["queries"] + [qk])[-200:] if first else st["queries"]
+        for it in items[:25]:
+            k = "c:" + hashlib.sha1((it["link"] or it["title"]).encode()).hexdigest()[:14]
+            if k in seen:
+                continue
+            seen.add(k)
+            d = parse_any_date(it["date"])
+            if first or (d and t - d > dt.timedelta(days=ccfg.get("max_age_days", 10))):
+                continue
+            when = f" Filed {d.day} {d:%b %Y}." if d else ""
+            alerts.append(Alert(HIGH, "pages", f"court:{k}",
+                                f"NEW US FEDERAL COURT CASE: {it['title'][:180]}.{when} Found by docket search for {q}. {it['link']}"))
+    if due(state.setdefault("jobs", {}), "fedreg", t, ccfg.get("fedreg_every_minutes", 120)):
+        for term in ccfg.get("federal_register", []):
+            if budget and not budget.ok(15):
+                break
+            try:
+                res = http.json("https://www.federalregister.gov/api/v1/documents.json?conditions%5Bterm%5D="
+                                + urllib.parse.quote(term) + "&order=newest&per_page=20", timeout=15).get("results") or []
+            except Exception as e:
+                log(f"fedreg: {type(e).__name__}")
+                continue
+            first = "fr:" + term not in st.setdefault("queries", [])
+            if first:
+                st["queries"] = (st["queries"] + ["fr:" + term])[-200:]
+            for x in res:
+                k = "fr:" + str(x.get("document_number"))
+                if k in seen:
+                    continue
+                seen.add(k)
+                d = parse_any_date(x.get("publication_date") or "")
+                if first or (d and t - d > dt.timedelta(days=7)):
+                    continue
+                ag = ", ".join(a.get("name") or a.get("raw_name") or "" for a in (x.get("agencies") or [])[:2])
+                alerts.append(Alert(LOW, "pages", f"fedreg:{k}",
+                                    f"FEDERAL REGISTER ({x.get('type') or 'document'}, {ag}): {str(x.get('title') or '')[:200]}. "
+                                    f"Published {x.get('publication_date')}. {x.get('html_url') or ''}"))
+    st["seen"] = seen.tail(8000)
     return alerts
 
 
@@ -1648,10 +1945,17 @@ MSG_RE = re.compile(r"hack|exploit|return|refund|bounty|reward|white ?hat|negoti
 def check_messages(cfg, state, http, t, budget=None, base_dir="."):
     """Readable messages sent to or from watched wallets (pinned + rotation)."""
     st = state.setdefault("messages", {"seen": []})
-    seen = set(st["seen"])
+    es_key = os.environ.get("ETHERSCAN_API_KEY")  # optional: the free explorers turn cloud servers away
+    if not es_key and http.resting("eth.blockscout.com"):
+        raise Resting("block explorer")
+    seen = Seen(st["seen"])
     pinned, disc = load_wallets(cfg, state, base_dir)
-    batch = [w for w in pinned if w["chain"] in BLOCKSCOUT] + \
-        rotate([w for w in disc if w["chain"] in BLOCKSCOUT], state.setdefault("cursors", {}), "messages", cfg.get("messages_per_run", 40))
+    src = ETHERSCAN_CHAIN if es_key else BLOCKSCOUT
+    per_run = cfg.get("messages_per_run", 40)
+    # stolen and parked money every run; casino wallets in rotation
+    batch = [w for w in pinned if w["chain"] in src and w.get("kind") in ("parked", "suspect")] + \
+        rotate([w for w in pinned + disc if w["chain"] in src and w.get("kind") not in ("parked", "suspect")],
+               state.setdefault("cursors", {}), "messages", per_run)
     first = not seen
     alerts = []
     spam_seen = set()
@@ -1660,12 +1964,17 @@ def check_messages(cfg, state, http, t, budget=None, base_dir="."):
         if budget and not budget.ok(3):
             return w, []
         try:
+            if es_key:
+                d = http.json(f"https://api.etherscan.io/v2/api?chainid={ETHERSCAN_CHAIN[w['chain']]}&module=account&action=txlist"
+                              f"&address={w['address']}&page=1&offset=50&sort=desc&apikey={es_key}")
+                rows = d.get("result") if isinstance(d.get("result"), list) else []
+                return w, [{"hash": x.get("hash"), "raw_input": x.get("input"), "from": {"hash": x.get("from")}} for x in rows]
             return w, http.json(f"{BLOCKSCOUT[w['chain']]}/api/v2/addresses/{w['address']}/transactions").get("items") or []
         except Exception as e:
             log(f"messages {w['name']}: {e}")
             return w, []
 
-    with ThreadPoolExecutor(8) as ex:
+    with ThreadPoolExecutor(3 if es_key else 8) as ex:
         for w, items in ex.map(one, batch):
             for x in items[:50]:
                 h = x.get("hash")
@@ -1687,8 +1996,8 @@ def check_messages(cfg, state, http, t, budget=None, base_dir="."):
                 spam_seen.add(msg)
                 alerts.append(Alert(HIGH if w.get("kind") == "parked" else LOW, "message", f"msg:{h}",
                     f"ON-CHAIN MESSAGE {direction} {w['name']} ({w['chain']}): \"{msg[:300]}\" "
-                    f"{BLOCKSCOUT[w['chain']]}/tx/{h}"))
-    st["seen"] = list(seen)[-20000:]
+                    f"{EXPLORER.get(w['chain']) or BLOCKSCOUT[w['chain']]}/tx/{h}"))
+    st["seen"] = seen.tail(40000)
     return alerts
 
 
@@ -1728,7 +2037,7 @@ def check_hacks(cfg, state, http, t, budget=None):
 def check_freeze_proposals(cfg, state, http, t, budget=None):
     """Tether's multisig proposes a freeze or seizure before it executes."""
     st = state.setdefault("proposals", {"seen": []})
-    seen = set(st["seen"])
+    seen = Seen(st["seen"])
     first = not seen
     alerts = []
     for chain in cfg.get("freeze_rules", {}).get("proposal_chains", ["tron", "ethereum"]):
@@ -1749,7 +2058,7 @@ def check_freeze_proposals(cfg, state, http, t, budget=None):
             alerts.append(Alert(level, "freeze", f"prop:{k}",
                 f"PENDING {p.get('token')} {str(act).upper()} on {chain}: multisig proposal submitted {p.get('submitted_at')}, "
                 f"{p.get('confirmations')}/{p.get('required')} signatures (address hidden until it executes)."))
-    st["seen"] = list(seen)[-3000:]
+    st["seen"] = seen.tail(3000)
     return alerts
 
 
@@ -1818,7 +2127,7 @@ def parse_feed(text):
             mm = re.search(r'<link[^>]+href=["\']([^"\']+)', it)
             link = mm.group(1) if mm else ""
         items.append({"title": re.sub(r"\s+", " ", g("title")), "link": link.strip(),
-                      "date": g("pubDate") or g("updated") or g("published") or g("dc:date"),
+                      "date": g("pubDate") or g("published") or g("dc:date") or g("updated"),
                       "summary": re.sub(r"\s+", " ", g("description") or g("summary"))[:400]})
     return items
 
@@ -1855,8 +2164,9 @@ def check_outlets(cfg, state, http, t, budget=None, base_dir="."):
         return []
     st = state.setdefault("outlets", {"feeds": {}, "seen": []})
     feeds = st["feeds"]
-    seen = set(st["seen"])
+    seen = Seen(st["seen"])
     first = not seen
+    warm = warming(st, t)
     brand_re, word_re, topic_re = outlet_terms(cfg)
     cur = state.setdefault("cursors", {})
     # discover feeds for outlets not yet resolved (or retry failures weekly)
@@ -1898,11 +2208,14 @@ def check_outlets(cfg, state, http, t, budget=None, base_dir="."):
                 seen.add(key)
                 if first:
                     continue
-                try:
-                    if it["date"] and t - parsedate_to_datetime(it["date"]) > dt.timedelta(hours=ocfg.get("max_age_hours", 48)):
-                        continue
-                except Exception:
-                    pass
+                age = None
+                d = parse_any_date(it["date"])
+                if d:
+                    age = t - d
+                if age is not None and age > dt.timedelta(hours=ocfg.get("max_age_hours", 48)):
+                    continue
+                if warm and (age is None or age > dt.timedelta(hours=3)):
+                    continue
                 text = f"{it['title']} {it['summary']}"
                 b = brand_re.search(text)
                 weak = b is not None and b.group(0).lower() in AMBIGUOUS_BRANDS and not topic_re.search(text)
@@ -1921,7 +2234,7 @@ def check_outlets(cfg, state, http, t, budget=None, base_dir="."):
                 src = norm_domain(src) if src.startswith("http") or "/" in src else src
                 src = src or norm_domain(it["link"] or "") or "news"
                 alerts.append(Alert(level, "outlets", f"o:{key}", f"[{src}] {it['title'][:200]} {it['link']}"))
-    st["seen"] = list(seen)[-30000:]
+    st["seen"] = seen.tail(ocfg.get("seen_max", 250000))
     state["outlets_meta"] = {"outlets": len(outlets), "feeds": len(live)}
     return alerts
 
@@ -1939,7 +2252,7 @@ def check_telegram(cfg, state, http, t, budget=None):
     if not chans:
         return []
     st = state.setdefault("tg", {"seen": []})
-    seen = set(st["seen"])
+    seen = Seen(st["seen"])
     first = not seen
     brand_re, word_re, topic_re = outlet_terms(cfg)
     batch = rotate(chans, state.setdefault("cursors", {}), "tg", tcfg.get("per_run", 40))
@@ -1980,7 +2293,118 @@ def check_telegram(cfg, state, http, t, budget=None):
                     continue
                 marker = "casino channel " if kind == "casino" and level == HIGH else ""
                 alerts.append(Alert(level, "telegram", f"tg:{post}", f"[{marker}t.me/{post}] {text[:280]}"))
-    st["seen"] = list(seen)[-20000:]
+    st["seen"] = seen.tail(20000)
+    return alerts
+
+
+# ---------------------------------------------------------------- X (Twitter)
+X_NEWSY_RE = re.compile(r"licen[cs]|regulat|acqui|partner|sponsor|statement|announc|launch|restrict|withdraw|maintenance|hack|"
+                        r"exploit|security|incident|lawsuit|court|ruling|appeal|injunction|\bban|block|refund|\brtp\b|audit|"
+                        r"proof of reserves|we are aware|investigat|approv|subpoena|cease|settle|fine[ds]?\b|arrest|charg|"
+                        r"seiz|frozen|freez|leav|exit|shut|clos|new market|now live in|no longer|terms of service|kyc|"
+                        r"bankrupt|insolv|stolen|drain|compromis|scam|rigged|payout|record|billion|million|\$\d", re.I)
+
+
+def x_timeline(http, name):
+    """Latest posts of a public X account, from the page X serves for embedded timelines (no login, no key)."""
+    r = http.get(f"https://syndication.twitter.com/srv/timeline-profile/screen-name/{name}", retry=False, timeout=10)
+    if r.status_code == 429:
+        raise RuntimeError("rate limited")
+    r.raise_for_status()
+    m = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', r.text, re.S)
+    if not m:
+        return []
+    try:
+        ents = json.loads(m.group(1))["props"]["pageProps"]["timeline"]["entries"]
+    except (ValueError, KeyError, TypeError):
+        return []
+    out = []
+    for e in ents or []:
+        tw = (e.get("content") or {}).get("tweet") if e.get("type") == "tweet" else None
+        if not tw:
+            continue
+        try:
+            d = dt.datetime.strptime(tw.get("created_at") or "", "%a %b %d %H:%M:%S %z %Y")
+        except ValueError:
+            d = parse_any_date(tw.get("created_at") or "")
+        user = ((tw.get("user") or {}).get("screen_name") or name)
+        out.append({"id": str(tw.get("id_str") or tw.get("id") or ""), "date": d, "user": user,
+                    "text": re.sub(r"\s+", " ", html.unescape(tw.get("full_text") or tw.get("text") or "")).strip(),
+                    "rt": bool(tw.get("retweeted_status")) or user.lower() != name.lower(),
+                    "reply": bool(tw.get("in_reply_to_status_id_str") or tw.get("in_reply_to_screen_name"))})
+    return out
+
+
+def check_x(cfg, state, http, t, budget=None):
+    """Posts on X by casinos, their founders, prediction markets, regulators and on-chain investigators.
+    Casinos and founders often say it on X first (a new licence, a market exit, an incident), hours before
+    any outlet writes it up. Promo posts are skipped: a post needs a news word, or must come from a person
+    or investigator and touch the beat."""
+    xcfg = cfg.get("x_accounts", {}) or {}
+    accts = xcfg.get("list", [])
+    if not accts:
+        return []
+    st = state.setdefault("x", {"seen": [], "known": []})
+    if st.get("rest") and t < parse_iso(st["rest"]):
+        raise Resting("X")
+    st.pop("rest", None)
+    seen, known = Seen(st.get("seen", [])), set(st.get("known", []))
+    brand_re, word_re, topic_re = outlet_terms(cfg)
+    batch = rotate(accts, state.setdefault("cursors", {}), "x", xcfg.get("per_run", 30))
+    alerts, ok, empty = [], 0, 0
+    for c in batch:
+        name, kind = (c, "") if isinstance(c, str) else (c["name"], c.get("kind", ""))
+        if budget and not budget.ok(12):
+            break
+        try:
+            posts = x_timeline(http, name)
+        except Exception as e:
+            if "rate limited" in str(e):
+                st["rest"] = iso(t + dt.timedelta(minutes=xcfg.get("rest_minutes", 20)))
+                log("x: rate limited")
+                break
+            log(f"x: {e}")
+            continue
+        time.sleep(xcfg.get("gap_s", 0.6))
+        if not posts:
+            empty += 1
+            continue
+        ok += 1
+        first = name.lower() not in known  # the first read of an account only records what is there
+        known.add(name.lower())
+        for p in posts:
+            if not p["id"] or p["id"] in seen:
+                continue
+            seen.add(p["id"])
+            if first or not p["date"] or t - p["date"] > dt.timedelta(hours=xcfg.get("max_age_hours", 12)):
+                continue
+            text = p["text"]
+            if p["rt"] and kind not in ("person", "security"):
+                continue
+            if p["reply"] and kind != "person":
+                continue
+            b, w, tp, newsy = brand_re.search(text), word_re.search(text), topic_re.search(text), X_NEWSY_RE.search(text)
+            if kind in ("casino", "market"):
+                if not (newsy or w):
+                    continue  # promos, giveaways, odds
+                level = HIGH if (w or MAINT_RE.search(text) or NOTICE_RE.search(text)) else LOW
+            elif kind == "person":
+                if not (newsy or w or b or tp):
+                    continue
+                level = HIGH if (w and (b or tp)) else LOW
+            elif kind == "security":
+                if not (b or tp):
+                    continue
+                level = HIGH
+            else:  # regulators, agencies, outlets
+                if not (b or tp):
+                    continue
+                level = HIGH if w else LOW
+            alerts.append(Alert(level, "x", f"x:{p['id']}", f"[x.com/{p['user']}] {text[:280]} https://x.com/{p['user']}/status/{p['id']}"))
+    st["seen"], st["known"] = seen.tail(20000), sorted(known)
+    print(f"x: {ok} accounts read, {empty} empty, of {len(batch)}")
+    if batch and not ok:
+        raise Resting("X") if st.get("rest") else RuntimeError("no X account could be read")
     return alerts
 
 
@@ -1994,17 +2418,30 @@ def record_health(state, name, ok, t):
         rec["fail"] = iso(t)
 
 
+HEALTH_NAMES = {
+    "x": ("X posts", "X limits cloud servers"),
+    "forum": ("BitcoinTalk", ""),
+    "messages": ("On-chain messages", "the free block explorer blocks cloud servers; add ETHERSCAN_API_KEY to turn this back on"),
+    "discover": ("Wallet discovery", "the free block explorer blocks cloud servers"),
+    "news": ("News search", ""), "outlets": ("Outlet feeds", ""), "pages": ("Regulator pages", ""),
+    "courts": ("Court filings", ""), "registers": ("Licence registers", ""), "telegram": ("Telegram channels", ""),
+    "wallets": ("Wallet balances", ""), "chains": ("Chain watcher", ""), "sites": ("Site checks", ""),
+}
+
+
 def health_lines(state, t):
     out = []
     for name, rec in sorted(state.get("health", {}).items()):
         ok = rec.get("ok")
         if not ok or t - parse_iso(ok) > dt.timedelta(hours=6):
-            out.append(f"{name}: no successful run since {ok or 'start'}")
+            label, why = HEALTH_NAMES.get(name, (name, ""))
+            since = f"since {parse_iso(ok):%d %b %H:%M} UTC" if ok else "so far"
+            out.append(f"{label}: nothing read {since}" + (f" ({why})" if why else ""))
     return out
 
 
 # ---------------------------------------------------------------- delivery
-ORDER = ["chain", "message", "wallet", "sites", "freeze", "hacks", "token", "telegram", "register", "outlets", "news", "forum", "pages", "wallets"]
+ORDER = ["chain", "message", "wallet", "sites", "freeze", "hacks", "token", "telegram", "x", "register", "outlets", "news", "forum", "pages", "wallets"]
 URGENT = "URGENT"
 STRONG_EN = (r"hack|exploit|drain|stolen|steal|breach|attacker|arrest|raid|charged|charges?|indicted|detain|seiz|frozen|freez|"
              r"insolven|bankrupt|exit scam|rug ?pull|shut(s|ting)? down|withdrawals? (paused|suspended|halted|frozen)")
@@ -2064,13 +2501,22 @@ def classify(cfg, it):
     if it["check"] == "hacks":
         # the hack feeds list every DeFi hack; only gambling ones belong in the update
         return "major" if (GAMBLING_HACK_RE.search(it["text"]) or outlet_terms(cfg)[0].search(it["text"])) else "minor"
-    if it["check"] not in ("news", "outlets", "telegram", "forum"):
+    if it["check"] not in ("news", "outlets", "telegram", "forum", "x"):
         return "major"
-    if it.get("foreign"):
-        return "minor"
     head = news_parts(it["text"])[0] if it["check"] in ("news", "outlets") else URL_RE.sub("", it["text"])
-    if NON_LATIN.search(head):
-        return "minor"  # translation failed: never shown untranslated
+    if it.get("foreign") or NON_LATIN.search(head):
+        # not translated (the free translator has limits). The AI reads every language and writes the
+        # English line itself, so anything naming a brand or the beat in its own language still goes to it.
+        if not ai_on():
+            return "minor"
+        if big_re(cfg).search(head):
+            it["big"] = True
+            return "major"
+        b0, _, topic0 = outlet_terms(cfg)
+        m0 = b0.search(head)
+        if (m0 is not None and m0.group(0).lower() not in AMBIGUOUS_BRANDS) or topic0.search(head):
+            return "major"
+        return "minor"
     if (SPORT_RE.search(head) or SPORT_EXTRA.search(head)) and not BUSINESS_RE.search(head):
         return "minor"  # match reports, standings and tips, even when a betting brand sponsors the league
     if big_re(cfg).search(head):
@@ -2082,6 +2528,8 @@ def classify(cfg, it):
     if it["check"] == "telegram" and "[casino channel" in it["text"]:
         # a casino's own channel is mostly promos: only incidents count
         return "major" if CASINO_INCIDENT_RE.search(head) else "minor"
+    if it["check"] == "x":
+        return "major"  # already filtered when read: only posts with news words get this far
     if it["check"] == "forum":
         return "major" if (strong_brand or REL_RE.search(head) or TROUBLE_RE.search(head)) else "minor"
     if strong_brand or REL_RE.search(head):
@@ -2158,8 +2606,9 @@ CATS = {  # check -> (icon, label, hashtag, topic)
     "register": ("📜", "Licences", "licence", "sites"), "pages": ("🏛", "Regulators", "regulator", "sites"),
     "outlets": ("📰", "News", "news", "news"), "news": ("📰", "News", "news", "news"),
     "forum": ("💬", "Forums", "forum", "forums"), "telegram": ("💬", "Telegram", "telegram", "forums"),
+    "x": ("𝕏", "X posts", "x", "forums"),
 }
-GROUP = {"outlets": "news", "news": "news", "telegram": "forum", "wallets": "wallet"}
+GROUP = {"outlets": "news", "news": "news", "telegram": "forum", "x": "forum", "wallets": "wallet"}
 URL_RE = re.compile(r"https?://[^\s\]\)>\"']+")
 STOP = set("the and for with from that this into over after says said will have been their about more than news".split())
 
@@ -2249,6 +2698,27 @@ def same_story(s1, s2):
     return len(a & b) / len(a | b) >= 0.45 if s1[0] == "news" else a == b
 
 
+def event_twin(stories, it, t, days=5):
+    """An earlier story about the same event (the AI names every event with the same few words).
+    Stricter than the digest merge: three shared words, or every word of the shorter name. A real
+    new step (novelty follow_up) is never merged away: it becomes its own story."""
+    f = it.get("facts") or {}
+    name = f.get("story")
+    if not name or f.get("novelty") == "follow_up" or it["check"] in HARD_CHECKS:
+        return None
+    wa = story_words(name)
+    if len(wa) < 2:
+        return None
+    for s in reversed(stories):
+        if s["check"] in HARD_CHECKS or t - parse_iso(s["first"]) > dt.timedelta(days=days):
+            continue
+        wb = story_words((s.get("facts") or {}).get("story") or s.get("dstory") or "")
+        common = wa & wb
+        if len(common) >= 3 or (len(common) >= 2 and len(common) == min(len(wa), len(wb))):
+            return s
+    return None
+
+
 def add_to_stories(state, items, t, keep_hours=48):
     """Returns the items that start a new story; others are counted as extra sources."""
     stories = [x for x in state.get("stories", []) if t - parse_iso(x["last"]) < dt.timedelta(hours=keep_hours)]
@@ -2256,6 +2726,8 @@ def add_to_stories(state, items, t, keep_hours=48):
     for it in items:
         sig = story_sig(it)
         match = next((s for s in stories if same_story((s["check"], set(s["sig"])), sig)), None)
+        if match is None and it.get("ai_keep") not in (None, "drop", "dup") and not it.get("old_article"):
+            match = event_twin(stories, it, t)
         if match:
             match["sources"] += 1
             match["last"] = iso(t)
@@ -2268,7 +2740,8 @@ def add_to_stories(state, items, t, keep_hours=48):
             continue
         st = {"check": sig[0], "sig": sorted(sig[1]), "text": it["text"], "key": it["key"], "urgent": it["urgent"], "minor": it.get("minor", False),
               "level": it["level"], "first": iso(t), "last": iso(t), "sources": 1}
-        for f in ("line", "ai_keep", "ai_score", "why", "also", "topic", "summary", "details", "foreign", "ai_failed", "rubric", "facts"):
+        for f in ("line", "ai_keep", "ai_score", "why", "also", "topic", "summary", "details", "foreign", "ai_failed", "rubric", "facts",
+                  "pub_checked", "old_article", "date_unsure", "early", "origin"):
             if it.get(f) is not None:
                 st[f] = it[f]
         stories.append(st)
@@ -2397,7 +2870,7 @@ def translate_items(http, state, items, limit=80):
     cache = state.setdefault("translations", {})
     done = 0
     for it in items:
-        if it["check"] not in ("news", "outlets", "telegram", "forum"):
+        if it["check"] not in ("news", "outlets", "telegram", "forum", "x"):
             continue
         if done >= limit or time.time() > DEADLINE[0] - 40:
             it["foreign"] = not news_parts(it["text"])[0].isascii()
@@ -2455,7 +2928,7 @@ def importance(cfg, s):
     head = news_parts(txt)[0] if s["check"] in ("news", "outlets") else URL_RE.sub("", txt)
     sc = 100 if s.get("urgent") else 0
     sc += {"chain": 40, "freeze": 35, "hacks": 35, "sites": 30, "register": 30, "message": 30, "token": 25,
-           "telegram": 20, "pages": 20, "outlets": 15, "news": 15, "forum": 15, "wallets": 0}.get(s["check"], 10)
+           "telegram": 20, "x": 20, "pages": 20, "outlets": 15, "news": 15, "forum": 15, "wallets": 0}.get(s["check"], 10)
     m = re.search(r"\$([\d,]+)", txt)
     if m:
         usd = float(m.group(1).replace(",", ""))
@@ -2544,7 +3017,7 @@ def topic(s):
         return "court"
     if re.search(r"regulat|licen[cs]|\bban|banned|\blaw\b|bill\b|tax|ministry|commission|authority|legislat|cftc|ukgc", head, re.I):
         return "regulation"
-    if c in ("forum", "telegram"):
+    if c in ("forum", "telegram", "x"):
         return "forum"
     if re.search(r"won'?t pay|withdraw|player|scam|complain|refund|frozen", head, re.I):
         return "players"
@@ -2555,7 +3028,7 @@ def topic(s):
 
 def still_urgent(cfg, s):
     """Re-check a stored story with today's rules, so old mistakes don't stay in the log."""
-    if s["key"].startswith("w:") and "WALLET DRAIN" in s["text"] and "sent out in 24h" not in s["text"]:
+    if s["key"].startswith("w:") and "WALLET DRAIN" in s["text"] and "sent out in 24h" not in s["text"] and "second read" not in s["text"]:
         return False  # drain alerts from before the confirmation check
     if s.get("ai_keep"):
         return s["ai_keep"] == "urgent" or (s["check"] in HARD_CHECKS and s.get("urgent") and s.get("ai_keep") != "update")
@@ -2587,7 +3060,7 @@ SECTIONS = [("⛓", "On-chain", {"chain", "message", "wallet", "freeze", "token"
             ("💥", "Hacks", {"hacks"}),
             ("🌐", "Sites and licences", {"sites", "register", "pages"}),
             ("📰", "News", {"news", "outlets"}),
-            ("💬", "Forums and Telegram", {"forum", "telegram"})]
+            ("💬", "Forums, Telegram and X", {"forum", "telegram", "x"})]
 
 
 def score(cfg, s):
@@ -2605,7 +3078,7 @@ def format_sections(cfg, stories, limit):
     items = sorted(merge_same_wallet(stories), key=lambda s: -score(cfg, s))
     kept, by_brand = [], {}
     for s in items:
-        if s["check"] in ("news", "outlets", "telegram", "forum"):
+        if s["check"] in ("news", "outlets", "telegram", "forum", "x"):
             b = main_brand(cfg, s)
             if b and b in by_brand:
                 by_brand[b]["_more"].append(s)
@@ -2649,20 +3122,37 @@ def story_lines(cfg, s, tz=None, bold=True, extra=""):
     return f"{when}{icon} {title}{arrow}"
 
 
-def fold_brands(cfg, items):
-    """Same brand in several news items -> one line with '+N more on this'."""
-    kept, by_brand = [], {}
+def fold_brands(cfg, items, per_brand=1):
+    """A brand with many news items keeps its top `per_brand` as lines of their own; the rest fold into
+    the first as '+N more on this'. Works on copies (the fold list must not be saved): every copy keeps
+    a link to the stored story in _orig so that scores fixed in a digest are written back."""
+    kept, by_brand, count = [], {}, {}
     for s in items:
-        if s["check"] in ("news", "outlets", "telegram", "forum"):
+        if s["check"] in ("news", "outlets", "telegram", "forum", "x"):
             b = main_brand(cfg, s)
-            if b and b in by_brand:
+            if b and count.get(b, 0) >= per_brand:
                 by_brand[b]["_more"].append(s)
                 continue
-            s = dict(s, _more=[])
+            s = dict(s, _more=[], _orig=s)
             if b:
-                by_brand[b] = s
+                by_brand.setdefault(b, s)
+                count[b] = count.get(b, 0) + 1
         kept.append(s)
     return kept
+
+
+PIN_FIELDS = ("dfix", "dfixwhy", "dfix_fg", "dfix_r", "dfixstory", "shown")
+
+
+def write_back(cands):
+    """Digest copies -> the stored stories: the fixed score and the 'already shown' mark must survive."""
+    for c in cands:
+        o = c.get("_orig")
+        if o is None:
+            continue
+        for f in PIN_FIELDS:
+            if c.get(f) is not None:
+                o[f] = c[f]
 
 
 def more_note(s):
@@ -2688,7 +3178,8 @@ def item_block(cfg, s, tz=None, full=True):
     return f"{when}{icon} {esc(head)}" + (f" <i>· {esc(sub)}</i>" if sub else "") + arrow
 
 
-JUNK_RE = re.compile(r"^Now watching \d+ casino wallets|^Wallet discovery:|\bv\. [A-Z]|opinion was released in case", re.I)
+JUNK_RE = re.compile(r"^Now watching \d+ casino wallets|^Wallet discovery:|opinion was released in case", re.I)
+DOCKET_RE = re.compile(r"\bv\. [A-Z]")  # bare case names from the court opinions feed (not headlines that quote a case)
 
 
 def junk(s):
@@ -2697,11 +3188,13 @@ def junk(s):
     head = disp(s, 400)[0]
     if s["check"] in ("wallets",) or JUNK_RE.search(head) or JUNK_RE.search(txt):
         return True
+    if s["text"].startswith("[courtlistener") and DOCKET_RE.search(txt):
+        return True
     if s["check"] == "message":
         body = re.search(r'"(.*)"', txt)
         if not body or len(re.findall(r"[A-Za-z]", body.group(1))) < 6:
             return True  # "----" and other symbol spam
-    if s["key"].startswith("w:") and "WALLET DRAIN" in s["text"] and "sent out in 24h" not in s["text"]:
+    if s["key"].startswith("w:") and "WALLET DRAIN" in s["text"] and "sent out in 24h" not in s["text"] and "second read" not in s["text"]:
         return True  # old unconfirmed drain alerts (the Rainbet false alarm)
     if s["check"] == "sites" and re.search(r" is back (up|online)", head):
         return True  # counted, not listed
@@ -2792,13 +3285,15 @@ THE ONE RULE: missing an important story is far worse than showing an extra one.
 
 ABOUT FAIRGAMBLING (use this to judge and score):
 - A watchdog for crypto casino players, not an affiliate site. The edge is on-chain data and documents: checking what operators claim. It covers crypto casinos first, then online gambling regulation and enforcement, then prediction markets (Kalshi, Polymarket) as mainstream finance and law, never as crypto casinos.
-- Big names come first. Tier 1: Stake (and Stake.us), Roobet, Shuffle, Rainbet, Rollbit, BC.Game, Gamdom, Duel, Duelbits, MetaWin, Yeet, Kick, Polymarket, Kalshi. The same event at a tier 1 brand scores 10 to 20 points higher than at a small or unknown casino. A small casino only ranks high for a hack, an exit scam or police action.
+- Big names come first. Tier 1: Stake (and Stake.us), Roobet, Shuffle, Rainbet, Rollbit, BC.Game, Gamdom, Duel, Duelbits, MetaWin, Yeet, Goated, Thrill, Winna, Gamba, Kick, Polymarket, Kalshi. The same event at a tier 1 brand scores 10 to 20 points higher than at a small or unknown casino. A small casino only ranks high for a hack, an exit scam or police action.
 - What makes news (in this order): money lost or stolen (hacks, drains, bankroll gone, casino vanishing); police, prosecutors and courts acting against crypto casinos, their owners or promoters; regulators blocking, banning or fining a brand; a casino admitting its games paid less than advertised, or paying players back; leaked documents and data about operators; ownership, licences (Curacao, Anjouan) and big deals or sponsorships of tier 1 brands; prediction market rulings, bans and arrests.
 - What is NOT news, however it is worded:
   * single players or forum threads saying a casino won't pay, is delaying a withdrawal, closed their account or asked for KYC. This happens every day at every casino. Its event is complaint; keep "report", unless it is huge (over $1M), hits many players at once with the operator confirming it, comes with a casino-wide halt or the site going offline, or a regulator or court is involved.
   * routine casino wallet moves, small sites going down, freeze batches with no casino named
   * streamer drama with no business, legal or data angle; land-based local busts; lottery winners; sports results, odds and tips; affiliate "best casino" lists
   * general crypto hacks and market news with no gambling link
+- Being first matters most. A court filing, a regulator's notice, a register change, a founder's own post or a small local outlet reporting something no English outlet has yet is worth more than a story every trade site already ran. Never mark such an item down for coming from a small, local or foreign-language source.
+- Who owns, buys, funds or fronts a casino is news (a celebrity or investor buying a casino, a founder's statement, a streamer signing with or leaving a tier 1 casino for money). Everyday streamer drama is not.
 - A follow-up only counts with a real new step (charges, a ruling, money moving, a statement). Repeats of old news score low.
 - Never invent an angle. Judge the item for what it says, not for what FairGambling might do with it.
 
@@ -2873,7 +3368,9 @@ FACT_PROPS = {
     "novelty": {"type": "string", "enum": ["new", "follow_up", "repeat"]},
     "story": {"type": "string"},
     "fg_covered": {"type": "boolean"},
+    "origin": {"type": "string", "enum": ["official_document", "local_outlet", "trade_press", "mainstream", "social"]},
 }
+FACT_ORIGIN = {"official_document": 6, "local_outlet": 4}  # a chance to be first: a small lift, never a penalty
 FACT_BASE = {"money_lost": 82, "criminal": 75, "probe_opened": 65, "operator_fault": 64, "regulator_action": 58,
              "market_exit": 62, "lawsuit": 58, "exposé": 55, "business": 45, "law_policy": 42, "big_win": 40,
              "data": 25, "complaint": 20, "other": 20}
@@ -2883,11 +3380,12 @@ FACT_SCALE = {"major": 5, "normal": 0, "minor": -10}
 FACT_NEW = {"new": 5, "follow_up": 0, "repeat": -25}
 FACTS_GUIDE = """Do not invent a score. Answer these fixed questions for each item; the score is computed from your answers, so answer them the same way every time for the same kind of story.
 - event: money_lost (hack, drain, exit scam, insolvency, casino-wide frozen withdrawals) | criminal (arrest, detention, raid, charges, conviction, sentence) | probe_opened (police, prosecutor or regulator opens or reopens an investigation, no arrests yet) | operator_fault (operator admits or is shown to have rigged odds, wrong RTP, biased game; refunds or payouts for it) | regulator_action (block, ban, fine, licence suspended or revoked) | market_exit (a brand leaves or stops serving a country or state) | lawsuit (civil suit, state or attorney general sues, or a company sues a regulator) | exposé (media, leak or data reveals hidden owners, deposits or wrongdoing) | business (sponsorship, partnership, funding, acquisition, launch, hiring) | law_policy (new law, bill, tax, rule proposal, policy debate) | big_win | data (statistics, reports, market figures) | complaint (players or forum users say a casino won't pay or is a scam) | other
-- subject: big_brand (the brand itself, its owners or staff: Stake, Stake.us, Easygo, Roobet, Shuffle, Rainbet, Rollbit, BC.Game, Gamdom, Duel, Duelbits, MetaWin, Yeet, Kick, 1xBet, Cloudbet, BetFury, Bitcasino, Sportsbet.io, Winna, Razed, Thunderpick) | prediction_market (Polymarket, Kalshi or prediction markets in general) | known_online (another named online or crypto casino or sportsbook; also agents, affiliates or promoters of a big brand, when the brand itself is not the one acting or being targeted) | online_general (online or crypto gambling with no named brand, including police raids on unnamed illegal betting networks, sites or promoters) | sports_or_landbased (match fixing, football or sports betting scandals, land-based casinos, slot halls, local betting rings with no online brand) | not_gambling
+- subject: big_brand (the brand itself, its owners or staff: Stake, Stake.us, Easygo, Roobet, Shuffle, Rainbet, Rollbit, BC.Game, Gamdom, Duel, Duelbits, MetaWin, Yeet, Kick, Goated, Thrill, Gamba, 500 Casino, 1xBet, Cloudbet, BetFury, Bitcasino, Sportsbet.io, Winna, Razed, Thunderpick) | prediction_market (Polymarket, Kalshi or prediction markets in general) | known_online (another named online or crypto casino or sportsbook; also agents, affiliates or promoters of a big brand, when the brand itself is not the one acting or being targeted) | online_general (online or crypto gambling with no named brand, including police raids on unnamed illegal betting networks, sites or promoters) | sports_or_landbased (match fixing, football or sports betting scandals, land-based casinos, slot halls, local betting rings with no online brand) | not_gambling
 - Borderline cases, answer them this way every time: any named casino, sportsbook, betting or lottery site that operates online is known_online, never not_gambling. not_gambling only when nothing in the item involves gambling, betting or prediction markets. Police, prosecutors or courts acting against a person or company is criminal, never other. A government or regulator blocking, banning, fining or licensing is regulator_action, never business. Use other only when no category fits at all.
 - scale: major only for losses or deposits of $10M or more, 50 or more people arrested, or a whole country losing access to a big brand; minor for a single small case, small sums or a local matter; otherwise normal
 - novelty: new (first report of this event) | follow_up (a real new step in a known story: charges after arrests, a verdict, a reopened case) | repeat (another outlet re-reporting an event already in the list or already known, with no new fact)
 - fg_covered: true when the item reports the same event as one of the Recent FairGambling headlines (even if worded differently, from another outlet or days later), unless it adds a real new step. A late re-report of an event FairGambling already covered is fg_covered true and novelty repeat.
+- origin: where the item itself comes from: official_document (a court filing or docket, a regulator's notice, register or press page, a government document, the company's own statement or post, an on-chain record) | local_outlet (a local, regional or non-English outlet reporting it itself) | trade_press (an iGaming, betting or crypto trade outlet) | mainstream (a large international outlet or news wire) | social (forum threads and posts by ordinary users)
 - story: 3 to 6 lowercase words naming the event: place or brand plus what happened, for example "turkey polymarket promoter arrests". Use the same words for every item about the same event."""
 
 
@@ -2898,6 +3396,9 @@ def fact_score(d, on_fg=False):
         return None
     nv = d.get("novelty") if d.get("novelty") in FACT_NEW else "new"
     sc = FACT_BASE[ev] + FACT_SUBJ[sj] + FACT_SCALE.get(d.get("scale"), 0) + FACT_NEW[nv]
+    if nv != "repeat":
+        lift = FACT_ORIGIN.get(d.get("origin"), 0)
+        sc = sc + lift if sc >= 85 else min(sc + lift, 84)  # the lift ranks a lead higher, it never makes one BREAKING
     if d.get("fg_covered") and nv != "follow_up":
         on_fg, nv = True, "repeat"
     if on_fg:
@@ -3028,7 +3529,17 @@ def ai_review(cfg, http, items, state=None):
         if state is not None:
             state["ai_error"] = f"monthly AI budget reached (${spend:.2f})"
         return None
-    cands = [it for it in items if acfg.get("judge_minor") or not it.get("minor") or it["check"] in HARD_CHECKS]
+    jm = acfg.get("judge_minor", "auto")
+    if jm == "auto":
+        # items the keyword filter doubts are also shown to the AI while spending runs below half of the
+        # month's budget so far (a missed story costs more than a few cents)
+        d = now()
+        days = (dt.date(d.year + (d.month == 12), d.month % 12 + 1, 1) - dt.date(d.year, d.month, 1)).days
+        jm = spend < 0.5 * cap * (d.day / days)
+    minors = [it for it in items if it.get("minor") and it["check"] not in HARD_CHECKS and it["check"] != "wallets"
+              and not (SPORT_EXTRA.search(it["text"]) or TIPS_RE.search(it["text"]) or PROMO_RE.search(it["text"]))]
+    minors = set(map(id, minors[:acfg.get("minor_per_run", 60)])) if jm else set()
+    cands = [it for it in items if not it.get("minor") or it["check"] in HARD_CHECKS or id(it) in minors]
     if spend >= cap:
         cands = [it for it in cands if it.get("big") or it["check"] in HARD_CHECKS]  # over budget: big names only
     cands.sort(key=lambda it: (not it.get("big"), not it.get("urgent"), it["check"] not in HARD_CHECKS))
@@ -3049,7 +3560,23 @@ def ai_review(cfg, http, items, state=None):
         rule = "urgent" if it["urgent"] else ("report" if it.get("minor") else "update")
         kind = CATS.get(it["check"], ("", it["check"]))[1]
         rows.append(f"{i}. [{kind}] (filter: {rule}) {cut(plain(it['text']), 420)}")
-    head = "Ongoing stories (last 3 days):\n" + ("\n".join(ongoing) or "- none") + "\n\nNew items:\n"
+    known_ev = []
+    if state:
+        seen_ev = set()
+        for s in reversed(state.get("stories", [])[-1500:]):
+            nm = (s.get("facts") or {}).get("story") or s.get("dstory")
+            if not nm or nm in seen_ev or (s.get("ai_score") or 0) < 40 or s["check"] in HARD_CHECKS:
+                continue
+            if t_now and t_now - parse_iso(s["first"]) > dt.timedelta(days=4):
+                break
+            seen_ev.add(nm)
+            known_ev.append(f"- {nm}: {cut(disp(s)[0], 90)}")
+            if len(known_ev) >= 45:
+                break
+    head = ("Ongoing stories (last 3 days):\n" + ("\n".join(ongoing) or "- none")
+            + "\n\nEvents already reported in the last 4 days (story words: headline). An item about one of these is novelty repeat "
+              "with the same story words, unless it adds a real new step (then follow_up):\n" + ("\n".join(known_ev) or "- none")
+            + "\n\nNew items:\n")
     fg_recent = "\n".join("- " + x for x in ((state or {}).get("fg_index", {}).get("recent") or [])[:40]) or "- (not loaded yet)"
     system = AI_SYSTEM.replace("{facts}", FACTS_GUIDE).format(brands=brands, fg_recent=fg_recent)
     # Small batches through a tool with a schema: the answer is always valid JSON and never cut off
@@ -3129,7 +3656,7 @@ def ai_review(cfg, http, items, state=None):
         fs = fact_score(d)
         if fs is not None:
             it["ai_score"] = fs
-            it["facts"] = {k: d.get(k) for k in ("event", "subject", "scale", "novelty", "story")}
+            it["facts"] = {k: d.get(k) for k in ("event", "subject", "scale", "novelty", "story", "origin")}
         else:
             try:
                 it["ai_score"] = max(0, min(100, int(d.get("score") or 0)))
@@ -3258,17 +3785,21 @@ def known_site(cfg, text):
 
 
 # ---------------------------------------------------------------- article dates
-# Google News sometimes re-lists an old article with today's date, and an outlet feed can do the same after an
-# edit. Before a news story can rank high, the date on the article's own page is checked.
-PUB_RES = [
+# An old article can come back looking new: Google News and GDELT date a page by when they found it,
+# and some outlets re-publish or machine-translate their archive (the page then says "updated today").
+# Before a news story can rank high, the radar opens the article, reads the date it was first
+# published, and lets the AI read the opening lines to see when the event really happened.
+PUB_META_RE = [
     re.compile(r'<meta[^>]+(?:property|name|itemprop)=["\'](?:article:published_time|og:published_time|'
-               r'datePublished|pubdate|publishdate|publish-date|parsely-pub-date|sailthru\.date|dc\.date)["\'][^>]*'
+               r'datePublished|pubdate|publishdate|publish-date|parsely-pub-date|sailthru\.date|dc\.date|'
+               r'dc\.date\.issued|dcterms\.created|article\.published|cXenseParse:recs:publishtime)["\'][^>]*'
                r'content=["\']([^"\']+)', re.I),
     re.compile(r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:property|name|itemprop)=["\']'
-               r'(?:article:published_time|og:published_time|datePublished|pubdate)["\']', re.I),
-    re.compile(r'"datePublished"\s*:\s*"([^"]+)"'),
-    re.compile(r'<time[^>]+datetime=["\']([^"\']+)', re.I),
+               r'(?:article:published_time|og:published_time|datePublished|pubdate|dc\.date\.issued)["\']', re.I),
 ]
+PUB_LD_RE = re.compile(r'"datePublished"\s*:\s*"([^"]+)"')
+PUB_TIME_RE = re.compile(r'<time[^>]+datetime=["\']([^"\']+)', re.I)
+URL_DATE_RE = re.compile(r"/(20\d\d)[/-](0?[1-9]|1[0-2])(?:[/-](0?[1-9]|[12]\d|3[01]))?(?=[/-])")
 
 
 def parse_any_date(v):
@@ -3284,98 +3815,250 @@ def parse_any_date(v):
             m = re.match(r"(\d{4})-(\d{2})-(\d{2})", v)
             if not m:
                 return None
-            d = dt.datetime(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+            try:
+                d = dt.datetime(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+            except ValueError:
+                return None
     if d.tzinfo is None:
         d = d.replace(tzinfo=dt.timezone.utc)
     return d
 
 
-def page_date(page):
-    """Publication date written on an article page, or None."""
-    for rx in PUB_RES:
+def url_date(url):
+    """A date written into the address (/2022/12/20/ or /2024/146949/): the end of that day or month."""
+    m = URL_DATE_RE.search(urllib.parse.urlparse(url or "").path + "/")
+    if not m:
+        return None
+    y, mo, d = int(m.group(1)), int(m.group(2)), m.group(3)
+    try:
+        if d:
+            return dt.datetime(y, mo, int(d), 23, 59, tzinfo=dt.timezone.utc)
+        nxt = dt.datetime(y + (mo == 12), mo % 12 + 1, 1, tzinfo=dt.timezone.utc)
+        return nxt - dt.timedelta(minutes=1)
+    except ValueError:
+        return None
+
+
+def page_date(page, url=""):
+    """The date an article was first published, or None. Reads the page's own "published" fields (never
+    "modified" or "updated"); a date in the address wins when it is clearly older (a re-dated page)."""
+    pub = None
+    for rx in PUB_META_RE + [PUB_LD_RE, PUB_TIME_RE]:
         for v in rx.findall(page[:400000]):
             d = parse_any_date(v)
             if d and d.year >= 2000:
-                return d
-    return None
-
-
-def gnews_resolve(http, url):
-    """Turns a news.google.com/rss/articles/... link into the publisher's own address."""
-    m = re.search(r"news\.google\.com/(?:rss/)?articles/([^?/#]+)", url)
-    if not m:
-        return url
-    gid = m.group(1)
-    page = ""
-    for u in (f"https://news.google.com/articles/{gid}", f"https://news.google.com/rss/articles/{gid}"):
-        r = http.get(u, retry=False)
-        if r.status_code in (429, 503):
-            raise RuntimeError("rate limited")
-        if r.ok and "data-n-a-sg" in r.text:
-            page = r.text
+                pub = d
+                break
+        if pub:
             break
-    sg = re.search(r'data-n-a-sg="([^"]+)"', page)
-    ts = re.search(r'data-n-a-ts="([^"]+)"', page)
-    if not sg or not ts:
+    u = url_date(url)
+    if u and (pub is None or pub - u > dt.timedelta(days=30)):
+        pub = u
+    return pub
+
+
+def page_text(page, limit=1400):
+    """The opening of an article as plain text (for the AI date check)."""
+    body = re.sub(r"(?is)<(script|style|noscript|svg|nav|header|footer|form|aside|figure)\b.*?</\1>", " ", page[:600000])
+    m = re.search(r"(?is)<article\b.*?</article>", body)
+    if m and len(m.group(0)) > 400:
+        body = m.group(0)
+    else:
+        h = re.search(r"(?is)<h1\b", body)
+        body = body[h.start():] if h else body
+    txt = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", body))).strip()
+    return txt[:limit]
+
+
+def gnews_decode(url):
+    """Older Google News links carry the publisher's address inside them; newer ones do not."""
+    m = re.search(r"news\.google\.com/(?:rss/)?articles/([^?/#]+)", url or "")
+    if not m:
         return None
-    inner = ["garturlreq", [["X", "X", ["X", "X"], None, None, 1, 1, "US:en", None, 1, None, None, None, None, None,
-                             0, 1], "X", "X", 1, [1, 1, 1], 1, 1, None, 0, 0, None, 0], gid, int(ts.group(1)), sg.group(1)]
-    body = {"f.req": json.dumps([[["Fbv4je", json.dumps(inner), None, "generic"]]])}
-    r = http.post("https://news.google.com/_/DotsSplashUi/data/batchexecute", data=body,
-                  headers={"Content-Type": "application/x-www-form-urlencoded;charset=UTF-8"})
-    if r.status_code in (429, 503):
-        raise RuntimeError("rate limited")
     try:
-        part = json.loads(r.text.split("\n\n", 1)[1])[:-2]
-        return json.loads(part[0][2])[1]
+        import base64
+        raw = base64.urlsafe_b64decode(m.group(1) + "=" * (-len(m.group(1)) % 4))
     except Exception:
         return None
+    mm = re.search(rb"https?://[\x21-\x7e]+", raw)
+    return mm.group(0).decode("ascii", "ignore") if mm else None
 
 
-def check_dates(cfg, http, items, t):
-    """High-scoring news items get their article's own date checked. Old articles drop to the bottom;
-    items whose date cannot be confirmed may still reach the digest but never ring as BREAKING."""
+def _title_words(tl):
+    return {w for w in re.findall(r"[^\W\d_]{3,}|\d{2,}", (tl or "").lower())}
+
+
+def find_article(http, title):
+    """A headline that only came with a Google News link: the same headline on Bing News gives the
+    publisher's own address. (Asking Google to resolve its link is blocked from cloud servers.)"""
+    want = _title_words(title)
+    if len(want) < 3:
+        return None
+    try:
+        items = bing_news(http, title[:140])
+    except Exception:
+        return None
+    best, score = None, 0.0
+    for it in items:
+        got = _title_words(re.sub(r"\s[-|–]\s[^-|–]{2,60}$", "", it["title"]))
+        if not got:
+            continue
+        j = len(want & got) / len(want | got)
+        if j > score:
+            best, score = it["link"], j
+    return best if score >= 0.6 else None
+
+
+VERIFY_TOOL = {"name": "dates", "description": "When each item's event happened.",
+               "input_schema": {"type": "object", "required": ["items"], "properties": {"items": {"type": "array", "items": {
+                   "type": "object", "required": ["id", "recency"], "properties": {
+                       "id": {"type": "integer"},
+                       "recency": {"type": "string", "enum": ["fresh", "old", "unclear"]},
+                       "event_date": {"type": "string"}}}}}}}
+VERIFY_SYSTEM = """You check whether news items are really new. Today is {today}.
+Some sites re-publish, re-date or machine-translate old articles, so a page can say it was published or updated today while the event is years old. For each item you get the headline, the publication date found on the page (it may be missing or wrong) and the opening of the article.
+Decide when the EVENT happened or was first reported:
+- fresh: within the last {days} days. Also fresh when the text gives no sign of being older and the page date is recent.
+- old: the text shows the event is older than {days} days (an earlier year, a past tournament or season, a dated dateline, "last year"), or the page date is older than {days} days and the text does not describe a new step.
+- unclear: there is no article text, or nothing to judge from.
+event_date: the date of the event as YYYY-MM-DD, YYYY-MM or YYYY when the text gives it, otherwise an empty string.
+Call the dates tool once with one entry for every numbered item."""
+
+
+def ai_verify_dates(cfg, http, rows, t, state=None):
+    """rows: [(headline, page date or None, article opening)] -> {index: (recency, event_date)}"""
+    key = os.environ.get("ANTHROPIC_API_KEY")
+    acfg = cfg.get("ai", {}) or {}
+    if not key or not rows or acfg.get("enabled", True) is False or time.time() > DEADLINE[0]:
+        return {}
+    if ai_month_spend(state) >= float(acfg.get("monthly_budget_usd", 15)) * 1.3:
+        return {}
+    days = (cfg.get("news", {}) or {}).get("date_max_age_days", 4)
+    user = "\n\n".join(f"{i}. HEADLINE: {cut(h, 200)}\nPAGE DATE: {d.date().isoformat() if d else 'not found'}\nTEXT: {cut(x, 1200) or '(none)'}"
+                       for i, (h, d, x) in enumerate(rows, 1))
+    try:
+        got = ai_call_tool(http, key, acfg, VERIFY_SYSTEM.format(today=t.date().isoformat(), days=days), user, VERIFY_TOOL, max_tokens=1500)
+    except Exception as e:
+        log(f"aidates: {type(e).__name__}")
+        return {}
+    out = {}
+    for d in got.get("items", []):
+        try:
+            if d.get("recency") in ("fresh", "old", "unclear"):
+                out[int(d["id"]) - 1] = (d["recency"], str(d.get("event_date") or "")[:10])
+        except (KeyError, TypeError, ValueError):
+            pass
+    return out
+
+
+def source_keys(it):
+    """Names an outlet is remembered by: its domain when known, and the name printed after the headline."""
+    keys = []
+    dom = norm_domain(it.get("pub_url") or "")
+    if dom:
+        keys.append(dom)
+    head, meta, link = news_parts(it["text"])
+    if link and "news.google.com" not in link:
+        keys.append(norm_domain(link))
+    src = meta.split(" · ")[0].strip().lower() if meta else ""
+    if src:
+        keys.append("src:" + src)
+    return list(dict.fromkeys(k for k in keys if k))
+
+
+def check_dates(cfg, http, items, t, state=None, recheck=False, limit=None):
+    """News items that score high get their article opened: the date it was first published is read from
+    the page, and the AI reads the opening lines to see when the event happened. Old articles drop to the
+    bottom and their outlet is remembered. An item whose date cannot be confirmed can still be listed
+    (marked as such, below news.date_unsure_max_score) but never rings as BREAKING. Works on new items
+    and on stored stories alike."""
     ncfg = cfg.get("news", {}) or {}
     dcfg = cfg.get("digest", {}) or {}
     floor = ncfg.get("date_check_min_score", 60)
     max_age = dt.timedelta(days=ncfg.get("date_max_age_days", 4))
-    instant = dcfg.get("instant_min_score", 85)
-    todo = [it for it in items if it["check"] in ("news", "outlets") and (it.get("ai_score") or 0) >= floor
-            and "pub_checked" not in it]
+    unsure_cap = min(ncfg.get("date_unsure_max_score", 69), dcfg.get("instant_min_score", 85) - 1)
+    rel = state.setdefault("relisters", {}) if state is not None else {}
+    for k in list(rel):
+        rel[k] = [x for x in rel[k] if t - parse_iso(x) < dt.timedelta(days=45)]
+        if not rel[k]:
+            rel.pop(k)
+    relister = lambda it: any(len(rel.get(k, [])) >= 2 for k in source_keys(it))
+
+    def old(it, when):
+        it["ai_score"] = min(it.get("ai_score") or 0, 15)
+        it["ai_keep"], it["urgent"], it["old_article"] = "report", False, when or "old"
+        it.pop("date_unsure", None)
+        for f in ("dfix", "dfixwhy", "dfix_fg", "dfix_r", "dfixstory"):
+            it.pop(f, None)
+        for k in source_keys(it):
+            rel.setdefault(k, []).append(iso(t))
+            rel[k] = rel[k][-6:]
+        log(f"datecheck: old article ({when}) {cut(plain(it['text']), 90)}")
+
+    again = lambda it: recheck and it.get("pub_checked") == "unknown" and not it.get("pub_rechecked")
+    todo = [it for it in items if it["check"] in ("news", "outlets") and (it.get("pub_checked") in (None, "skipped") or again(it))
+            and not it.get("old_article")
+            and ((it.get("ai_score") or 0) >= floor or ((it.get("ai_score") or 0) >= 40 and relister(it)))]
     todo.sort(key=lambda it: -(it.get("ai_score") or 0))
-    limited = False
-    for n, it in enumerate(todo):
-        if n >= ncfg.get("date_checks_per_run", 12) or limited:
-            it["pub_checked"] = "skipped"
+    n_max = limit or ncfg.get("date_checks_per_run", 16)
+    batch, late = todo[:n_max], todo[n_max:]
+    if time.time() > DEADLINE[0] - 30:
+        batch, late = [], todo
+    for it in late:
+        it["pub_checked"] = it.get("pub_checked") or "skipped"
+
+    def open_one(it):
+        head, _, link = news_parts(it["text"])
+        pub, text, final = None, "", None
+        try:
+            url = link
+            if url and "news.google.com" in url:
+                url = gnews_decode(url) or find_article(http, head)
+            if url and time.time() < DEADLINE[0] - 20:
+                r = http.get(url, retry=False, timeout=8)
+                if r.ok:
+                    pub, text, final = page_date(r.text, r.url), page_text(r.text), r.url
+        except Exception as ex:
+            log(f"datecheck: {type(ex).__name__}")
+        return it, pub, text, final
+
+    opened = []
+    with ThreadPoolExecutor(6) as ex:
+        res = list(ex.map(open_one, batch))
+    for it, pub, text, final in res:
+        if final:
+            it["pub_url"] = final
+        if recheck:
+            it["pub_rechecked"] = True
+        it["pub_checked"] = iso(pub) if pub else "unknown"
+        if pub and t - pub > max_age:
+            old(it, pub.date().isoformat())
         else:
-            urls = URL_RE.findall(it["text"])
-            pub = None
-            try:
-                url = urls[-1] if urls else None
-                if url and "news.google.com" in url:
-                    url = gnews_resolve(http, url)
-                    time.sleep(1.5)
-                if url:
-                    r = http.get(url, retry=False, timeout=12)
-                    if r.ok:
-                        pub = page_date(r.text)
-                        it["pub_url"] = r.url
-            except RuntimeError:
-                limited = True
-                log("datecheck: google rate limited")
-            except Exception as ex:
-                log(f"datecheck: {type(ex).__name__}")
-            it["pub_checked"] = iso(pub) if pub else "unknown"
-            if pub and t - pub > max_age:
-                it["ai_score"] = min(it.get("ai_score") or 0, 15)
-                it["ai_keep"] = "report"
-                it["urgent"] = False
-                it["old_article"] = pub.date().isoformat()
-                log(f"datecheck: old article ({pub.date()}) {cut(plain(it['text']), 90)}")
-                continue
-        if it["pub_checked"] in ("unknown", "skipped") and (it.get("ai_score") or 0) >= instant:
-            it["ai_score"] = instant - 1  # unconfirmed date: digest only, no phone buzz
-            it["urgent"] = False
+            opened.append((it, pub, text))
+    # the AI reads the opening of every article that was fetched: catches re-dated and translated archives
+    rows = [(it.get("line") or news_parts(it["text"])[0], pub, text) for it, pub, text in opened if text]
+    verdict = ai_verify_dates(cfg, http, rows, t, state)
+    idx = 0
+    for it, pub, text in opened:
+        rec, when = (verdict.get(idx, ("unclear", "")) if text else ("unclear", ""))
+        idx += 1 if text else 0
+        if rec == "old":
+            old(it, when)
+            continue
+        if pub or rec == "fresh":
+            it.pop("date_unsure", None)
+            if not pub:
+                it["pub_checked"] = "ai"
+            continue
+        if relister(it):
+            old(it, "unconfirmed, outlet re-lists old articles")
+    for it in todo:
+        if it.get("old_article") or it.get("pub_checked") not in ("unknown", "skipped"):
+            continue
+        it["date_unsure"] = True  # listed with a warning, never a phone buzz
+        if (it.get("ai_score") or 0) > unsure_cap:
+            it["ai_score"] = unsure_cap
+        it["urgent"] = False
 
 
 def instant_worthy(cfg, s):
@@ -3395,7 +4078,7 @@ def instant_worthy(cfg, s):
         return " is seized:" in txt or (s.get("level") == HIGH and re.search(r" is (down|notice):", txt) is not None)
     if k.startswith("hk:"):
         return s.get("level") == HIGH and GAMBLING_HACK_RE.search(txt) is not None
-    if s["check"] in ("news", "outlets", "telegram", "forum", "pages", "register"):
+    if s["check"] in ("news", "outlets", "telegram", "forum", "x", "pages", "register"):
         if s.get("ai_score") is not None:
             return s.get("ai_keep") == "urgent" and s["ai_score"] >= dcfg.get("instant_min_score", 85)
         return bool(s.get("urgent")) and topic(s) in ("hack", "police")
@@ -3495,6 +4178,15 @@ def digest_item(cfg, s, slugs, since=None, week=False, rank=None):
         tags.append("🆕")
     if s.get("instant"):
         tags.append("🚨")
+    if s.get("follows"):
+        tags.append("🔄 new step")
+    origin = (s.get("dfacts") or {}).get("origin") or (s.get("facts") or {}).get("origin")
+    if origin == "official_document":
+        tags.append("📄 primary source")
+    elif origin == "local_outlet" and s.get("sources", 1) <= 2:
+        tags.append("🌍 local outlet only")
+    if s.get("date_unsure"):
+        tags.append("⚠️ date not confirmed")
     if slugs and on_fg(s, slugs):
         tags.append("✅ on FG")
     # one date per line: the article's own date when the outlet gives one, otherwise when we found it
@@ -3683,7 +4375,7 @@ def ai_rerank(cfg, http, state, cands, slugs):
             if not fixed and fs is None:
                 continue
             sc = s["dscore"] if fixed else fs
-            s["dfacts"] = {k: d.get(k) for k in ("event", "subject", "scale", "novelty")}
+            s["dfacts"] = {k: d.get(k) for k in ("event", "subject", "scale", "novelty", "origin")}
             if d.get("story"):
                 s["dstory"] = str(d["story"])[:60]
             head = disp(s, 300)[0]
@@ -3723,17 +4415,19 @@ def format_digest(cfg, state, http, t):
     listed = [s for s in stories if digest_ok(cfg, s)
               and not (s["key"].startswith("flow:") and s["key"].rsplit(":", 1)[-1] in outage)]
     seen, uniq = set(), []
-    for s in sorted(listed, key=lambda s: -score(cfg, s)):
+    for s in sorted(listed, key=lambda s: (not s.get("shown"), -score(cfg, s))):  # a story already shown stays the entry
         k = re.sub(r"\W+", " ", disp(s, 200)[0].lower()).strip()
         if k not in seen:
             seen.add(k)
             uniq.append(s)
     rank = lambda s: -score(cfg, s)
-    recent = fold_brands(cfg, sorted(merge_same_wallet([s for s in uniq if t - parse_iso(s["first"]) <= h48]), key=rank))
+    per_brand = dcfg.get("max_per_brand", 3)
+    recent = fold_brands(cfg, sorted(merge_same_wallet([s for s in uniq if t - parse_iso(s["first"]) <= h48]),
+                                     key=lambda s: (not s.get("shown"), -score(cfg, s))), per_brand)
     bumped = lambda s: s.get("bumped") and t - parse_iso(s["bumped"]) <= h48
     week = [s for s in uniq if t - parse_iso(s["first"]) > h48
             and (bumped(s) or score(cfg, s) >= dcfg.get("week_min_score", 60))]
-    week = fold_brands(cfg, sorted(week, key=lambda s: (not bumped(s), -score(cfg, s))))
+    week = fold_brands(cfg, sorted(week, key=lambda s: (not bumped(s), -score(cfg, s))), per_brand)
     n48, n7 = dcfg.get("max_recent", 8), dcfg.get("max_week", 5)
     slugs = fg_index(cfg, http, state, t)
     pr, pw = recent[:n48 + 12], week[:n7 + 5]
@@ -3744,10 +4438,19 @@ def format_digest(cfg, state, http, t):
         if s.get("dfix") is not None and s.get("dfix_fg") == fg_now and s.get("dfix_r") == RUBRIC:
             s["dscore"], s["dwhy"], s["dstory"] = s["dfix"], s.get("dfixwhy"), s.get("dfixstory")  # same score in every digest
     ai_rerank(cfg, http, state, pr + pw, slugs)
+    unsure_cap = (cfg.get("news", {}) or {}).get("date_unsure_max_score", 69)
+    for s in pr + pw:
+        if s.get("date_unsure") and s.get("dscore") is not None:
+            s["dscore"] = min(s["dscore"], unsure_cap)  # an unconfirmed date never ranks as a must-write
     shown = lambda s: s["dscore"] if s.get("dscore") is not None else (s.get("ai_score") if s.get("ai_score") is not None else 0)
     if any(s.get("dscore") is not None for s in pr + pw):
         # the scoring pass worked: list only what it scored, merge duplicates, strictly by score
-        dups = {s.get("ddup") for s in pr + pw if s.get("ddup")}
+        for s in pr + pw:
+            # the AI may call the story we already showed a copy of a newer one: keep ours as the entry
+            tgt = next((x for x in pr + pw if s.get("ddup") and id(x) == s["ddup"]), None)
+            if tgt is not None and s.get("shown") and not tgt.get("shown") and not tgt.get("ddup"):
+                s.pop("ddup")
+                tgt["ddup"] = id(s)
         for s in pr + pw:
             if s.get("ddup"):
                 tgt = next((x for x in pr + pw if id(x) == s["ddup"]), None)
@@ -3756,12 +4459,20 @@ def format_digest(cfg, state, http, t):
                     tgt["also"].append(src)
         # one entry per event: items whose story words match a higher-scored item are merged into it
         kept = []
-        for s in sorted([x for x in pr + pw if x.get("dscore") is not None and not x.get("ddup")], key=lambda x: -x["dscore"]):
+        for s in sorted([x for x in pr + pw if x.get("dscore") is not None and not x.get("ddup")],
+                        key=lambda x: (not x.get("shown"), -x["dscore"])):
             twin = next((k for k in kept if same_event(k.get("dstory"), s.get("dstory"))), None)
-            if twin is not None:
-                s["ddup"] = id(twin)
-            else:
+            if twin is None:
                 kept.append(s)
+            elif twin.get("shown") and (s.get("dfacts") or {}).get("novelty") == "follow_up" and s["dscore"] >= twin["dscore"]:
+                kept[kept.index(twin)] = s  # a real new step replaces the entry it follows
+                twin["ddup"] = id(s)
+                s["follows"] = True
+            else:
+                s["ddup"] = id(twin)
+                src = news_parts(s["text"])[1].split(" · ")[0]
+                if src and src not in twin.setdefault("also", []) and src != news_parts(twin["text"])[1].split(" · ")[0]:
+                    twin["also"].append(src)
         keep = lambda s: s.get("dscore") is not None and not s.get("ddup")
         recent = [s for s in pr if keep(s) and s["dscore"] >= dcfg.get("min_score", 40)]
         week = [s for s in pw if keep(s) and s["dscore"] >= dcfg.get("week_min_score", 60)]
@@ -3770,6 +4481,9 @@ def format_digest(cfg, state, http, t):
         week = [s for s in week if not any(len(_words(disp(s, 300)[0]) & w) >= 3 for w in rk)]
     recent = sorted(recent, key=lambda s: -shown(s))
     week = sorted(week, key=lambda s: -shown(s))
+    for s in recent[:n48] + week[:n7]:
+        s.setdefault("shown", iso(t))
+    write_back(pr + pw)
     summary = ai_digest_summary(cfg, http, recent, week)
 
     blocks = [f"🛰 <b>FairGambling radar</b> · {lt:%a} {lt.day} {lt:%b, %H:%M}" + (f"\n\n📝 <b>Summary</b>\n{esc(summary)}" if summary else "")]
@@ -3858,14 +4572,14 @@ def deliver(cfg, state, http, alerts, t, dry):
     and to Slack when SLACK_WEBHOOK_URL is set."""
     tcfg = cfg.get("telegram", {})
     dcfg = cfg.get("digest", {}) or {}
-    sent = set(state.get("sent", []))
+    sent = Seen(state.get("sent", []))
     fresh = []
     for a in alerts:
         if a.key not in sent:
             sent.add(a.key)
             fresh.append({"key": a.key, "check": a.check, "level": a.level, "text": a.text,
                           "urgent": False, "t": iso(t)})
-    state["sent"] = list(sent)[-40000:]
+    state["sent"] = sent.tail(tcfg.get("sent_max", 200000))
     if not dry or tcfg.get("translate_in_dry", False):
         translate_items(http, state, fresh, tcfg.get("translate_per_run", 120))
     queued = state.get("ai_queue", [])  # items the AI could not judge last run
@@ -3878,7 +4592,7 @@ def deliver(cfg, state, http, alerts, t, dry):
         fg_index(cfg, http, state, t)  # our own recent headlines teach the AI what we cover (cached 3h)
     ai_review(cfg, http, batch, state)
     if ai_on():
-        check_dates(cfg, http, batch, t)
+        check_dates(cfg, http, batch, t, state)
     hold = []
     if ai_on():
         for it in batch:
@@ -3910,10 +4624,34 @@ def deliver(cfg, state, http, alerts, t, dry):
         out.append((format_urgent(cfg, s, t), "instant", False))
     state["instant_log"] = log_t
 
+    # leads: strong new stories that are not breaking go out right away in one quiet message,
+    # instead of waiting up to four hours for the next digest
+    lead_min = dcfg.get("lead_min_score", 70)
     slot = digest_due(cfg, state, t)
     manual = os.environ.get("RADAR_FORCE_DIGEST") == "1"  # "Run workflow" clicked on GitHub
+    if lead_min and not (slot or manual):  # with a digest in the same run the stories are in it anyway
+        lead_log = [x for x in state.get("lead_log", []) if t - parse_iso(x) < dt.timedelta(hours=24)]
+        leads = [s for s in new_stories if not s.get("instant") and visible(s) and digest_ok(cfg, s)
+                 and (s.get("ai_score") or 0) >= lead_min and not s.get("old_article")
+                 and s["check"] in ("news", "outlets", "telegram", "forum", "x", "pages", "register")]
+        leads = sorted(leads, key=lambda s: -(s.get("ai_score") or 0))[:max(0, dcfg.get("max_leads_per_day", 12) - len(lead_log))][:4]
+        if leads:
+            slugs = (state.get("fg_index") or {}).get("slugs") or []
+            for s in leads:
+                s["lead"] = True
+                lead_log.append(iso(t))
+            out.append(("📡 <b>New lead" + ("s" if len(leads) > 1 else "") + "</b> <i>(full ranking in the next digest)</i>\n\n"
+                        + "\n\n".join(digest_item(cfg, s, slugs) for s in leads), "lead", True))
+        state["lead_log"] = lead_log
+
     if slot or manual:
         ai_backfill(cfg, http, state, t)
+        if ai_on():
+            # stories stored before their date could be confirmed get one more check before they are ranked
+            h48 = dt.timedelta(hours=dcfg.get("recent_hours", 48))
+            again = [s for s in state.get("stories", []) if t - parse_iso(s["first"]) <= h48 and visible(s)]
+            if time.time() < DEADLINE[0] - 70:
+                check_dates(cfg, http, again, t, state, recheck=True, limit=8)
         out.append((format_digest(cfg, state, http, t), "digest", dcfg.get("silent", False)))
         if slot:  # a manual digest does not use up the scheduled one
             state["digest_slot"] = slot
@@ -3969,9 +4707,9 @@ def deliver(cfg, state, http, alerts, t, dry):
         if dry:
             print(text + "\n")
             continue
-        topic_name = {"instant": "urgent", "digest": "updates", "report": "reports"}.get(kind, kind)
+        topic_name = {"instant": "urgent", "digest": "updates", "lead": "updates", "report": "reports"}.get(kind, kind)
         send_telegram(http, text, cfg, topic_name, silent)
-        if kind in ((cfg.get("slack", {}) or {}).get("send") or ["instant", "digest"]):
+        if kind in ((cfg.get("slack", {}) or {}).get("send") or ["instant", "lead", "digest"]):
             send_slack(http, text, cfg)
     return fresh
 
@@ -4005,7 +4743,7 @@ def selftest(cfg, state, http, n=40):
     """Consistency check for the ranking: the same stories are scored twice from scratch.
     Prints counts only (the repo is public)."""
     import copy
-    pool = [s for s in state.get("stories", []) if s["check"] in ("news", "outlets", "telegram", "forum")][-n:]
+    pool = [s for s in state.get("stories", []) if s["check"] in ("news", "outlets", "telegram", "forum", "x")][-n:]
     if not pool:
         print("selftest: no stories in state yet")
         return
@@ -4200,7 +4938,7 @@ def check_solana(cfg, state, http, t, budget=None, base_dir="."):
 CHECKS = {"forum": check_forum, "freezes": check_freezes, "proposals": check_freeze_proposals, "tokens": check_tokens,
           "wallets": check_wallets, "discover": discover_wallets, "chains": check_chains, "messages": check_messages,
           "hacks": check_hacks, "sites": check_sites, "news": check_news, "outlets": check_outlets,
-          "registers": check_registers, "pages": check_pages, "telegram": check_telegram,
+          "registers": check_registers, "pages": check_pages, "telegram": check_telegram, "x": check_x, "courts": check_courts,
           "solana": check_solana}
 
 
@@ -4216,6 +4954,7 @@ def main():
     cfg = merge_private(yaml.safe_load(open(args.config, encoding="utf-8")))
     state = load_state(args.state)
     http, t = Http(), now()
+    http.rest = {k: v for k, v in (state.get("host_rest") or {}).items() if v > time.time()}
     if args.selftest:
         selftest(cfg, state, http)
         return
@@ -4228,6 +4967,10 @@ def main():
         try:
             got = CHECKS[name](cfg, state, http, t, budget)
             record_health(state, name, True, t)
+        except Resting as e:
+            log(f"{name}: Resting ({e})")
+            record_health(state, name, False, t)
+            got = []
         except Exception as e:
             log(f"{name} failed: {type(e).__name__}: {e}")
             record_health(state, name, False, t)
@@ -4247,6 +4990,7 @@ def main():
     deliver(cfg, state, http, alerts, t, args.dry and not QUIET)
     if ERRORS:
         print("source errors: " + ", ".join(f"{k} {v}" for k, v in sorted(ERRORS.items())))
+    state["host_rest"] = http.rest
     state["last_run"] = iso(t)
     save_state(args.state, state)
 

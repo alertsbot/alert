@@ -47,6 +47,7 @@ jobs:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
       RADAR_PROXIES: ${{ secrets.RADAR_PROXIES }}   # optional: proxies for news searches
+      ETHERSCAN_API_KEY: ${{ secrets.ETHERSCAN_API_KEY }}   # optional: on-chain messages to and from watched wallets
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6

@@ -147,10 +147,11 @@ https://www.spillemyndigheden.dk/en/news/rss igaming cc:DK
 https://www.gamblingcommission.gov.uk/news/rss igaming cc:GB
 https://www.acma.gov.au/rss/media-releases igaming cc:AU
 https://www.cftc.gov/RSS/RSSGP/rssgp.xml igaming cc:US
+https://www.cftc.gov/RSS/RSSENF/rssenf.xml igaming cc:US
 https://www.sec.gov/news/pressreleases.rss crypto cc:US
-https://www.justice.gov/news/rss crypto cc:US
+https://www.justice.gov/news/rss?type=press_release&m=1 crypto cc:US
 https://www.fbi.gov/feeds/national-press-releases/rss.xml crypto cc:US
-https://www.europol.europa.eu/rss/news crypto cc:EU
+https://www.europol.europa.eu/cms/api/rss/news crypto cc:EU
 https://www.fca.org.uk/news/rss.xml crypto cc:GB
 
 # ---------- general and business news, English
