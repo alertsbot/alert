@@ -4756,12 +4756,23 @@ def format_digest(cfg, state, http, t):
     outage = {d for d, v in flow_days.items() if len(v) >= cfg.get("chains", {}).get("deposit_outage_min", 3)}
     listed = [s for s in stories if digest_ok(cfg, s)
               and not (s["key"].startswith("flow:") and s["key"].rsplit(":", 1)[-1] in outage)]
-    seen, uniq = set(), []
+    seen, uniq, heads = set(), [], []
     for s in sorted(listed, key=lambda s: (not s.get("shown"), -score(cfg, s))):  # a story already shown stays the entry
         k = re.sub(r"\W+", " ", disp(s, 200)[0].lower()).strip()
-        if k not in seen:
-            seen.add(k)
-            uniq.append(s)
+        if k in seen:
+            continue
+        seen.add(k)
+        if s["check"] in ("news", "outlets", "telegram", "forum", "x") and (s.get("facts") or {}).get("novelty") != "follow_up":
+            # twenty outlets on one event are one line: the best one, with the others as its sources
+            h = head_stems(s.get("line") or s["text"])
+            twin = next((u for u, hu in heads if same_headline(h, hu)), None)
+            if twin is not None:
+                src = news_parts(s["text"])[1].split(" · ")[0]
+                if src and src not in twin.setdefault("also", []) and src != news_parts(twin["text"])[1].split(" · ")[0]:
+                    twin["also"].append(src)
+                continue
+            heads.append((s, h))
+        uniq.append(s)
     rank = lambda s: -score(cfg, s)
     per_brand = dcfg.get("max_per_brand", 3)
     recent = fold_brands(cfg, sorted(merge_same_wallet([s for s in uniq if t - parse_iso(s["first"]) <= h48]),
@@ -4961,6 +4972,16 @@ def deliver(cfg, state, http, alerts, t, dry):
         fg_index(cfg, http, state, t)  # our own recent headlines teach the AI what we cover (cached 3h)
     ai_review(cfg, http, batch, state)
     apply_caps(cfg, batch, state)
+    if ai_on():
+        check_dates(cfg, http, batch, t, state)
+        # stored stories that never got a date verdict (a busy cycle) are checked now, best score first,
+        # so nothing reaches a digest unchecked
+        h48 = dt.timedelta(hours=dcfg.get("recent_hours", 48))
+        pending = [s for s in state.get("stories", []) if s["check"] in ("news", "outlets")
+                   and s.get("pub_checked") in (None, "skipped") and (s.get("ai_score") or 0) >= 60
+                   and t - parse_iso(s["first"]) <= h48 and visible(s)]
+        if pending and time.time() < DEADLINE[0] - 45:
+            check_dates(cfg, http, pending, t, state, recheck=True, limit=8)
     if ai_on() and state.get("rejudge") and time.time() < DEADLINE[0] - 40:
         ai_backfill(cfg, http, state, t, limit=80)  # the repaired stories, newest first
         left = sum(1 for s in state.get("stories", []) if s.get("rubric") != RUBRIC and s.get("backfilled") != RUBRIC
@@ -4968,16 +4989,6 @@ def deliver(cfg, state, http, alerts, t, dry):
         state["rejudge"] = left
         if not left:
             state.pop("rejudge", None)
-    if ai_on():
-        check_dates(cfg, http, batch, t, state)
-        # stored stories that never got a date verdict (a busy cycle) are checked now, best score first,
-        # so nothing reaches a digest unchecked
-        h48 = dt.timedelta(hours=dcfg.get("recent_hours", 48))
-        pending = [s for s in state.get("stories", [])[-3000:] if s["check"] in ("news", "outlets")
-                   and s.get("pub_checked") in (None, "skipped") and (s.get("ai_score") or 0) >= 60
-                   and t - parse_iso(s["first"]) <= h48 and visible(s)]
-        if pending and time.time() < DEADLINE[0] - 45:
-            check_dates(cfg, http, pending, t, state, recheck=True, limit=8)
     hold = []
     if ai_on():
         for it in batch:
