@@ -1,6 +1,7 @@
 name: radar
 
-# One job keeps the radar running: a check cycle every 5 minutes for about 55 minutes,
+# One job keeps the radar running: a check cycle every 5 minutes for about 25 minutes
+# (a new job means a new server address, which keeps the news search engines from throttling it),
 # then it saves its state and starts the next job. The hourly schedule is only a safety
 # net that restarts the chain if a job ever dies (a waiting run replaces any older one).
 on:
@@ -15,7 +16,7 @@ on:
       minutes:
         description: "How long this job keeps running before it hands over (minutes)"
         type: number
-        default: 55
+        default: 25
       selftest:
         description: "Only test that the AI scores the same stories the same way twice"
         type: boolean
@@ -72,7 +73,7 @@ jobs:
         if: ${{ !(github.event_name == 'workflow_dispatch' && (inputs.selftest || inputs.probe)) }}
         env:
           FIRST_DIGEST: ${{ github.event_name == 'workflow_dispatch' && inputs.digest && '1' || '' }}
-          MINUTES: ${{ inputs.minutes || 55 }}
+          MINUTES: ${{ inputs.minutes || 25 }}
         run: |
           end=$((SECONDS + MINUTES*60))
           n=0
@@ -95,4 +96,4 @@ jobs:
         if: ${{ !cancelled() && !(github.event_name == 'workflow_dispatch' && (inputs.selftest || inputs.probe)) }}
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh api -X POST repos/${{ github.repository }}/actions/workflows/radar.yml/dispatches -f ref=${{ github.ref_name }} -f 'inputs[digest]=false' -f 'inputs[selftest]=false' -f 'inputs[minutes]=55'
+        run: gh api -X POST repos/${{ github.repository }}/actions/workflows/radar.yml/dispatches -f ref=${{ github.ref_name }} -f 'inputs[digest]=false' -f 'inputs[selftest]=false' -f 'inputs[minutes]=25'

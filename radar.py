@@ -145,6 +145,9 @@ class Budget:
 class Resting(Exception):
     """The host refused this server several times in a row and is being left alone for a few hours."""
 
+    def __str__(self):
+        return "is resting (" + " ".join(str(a) for a in self.args) + ")"
+
 
 class Http:
     def __init__(self):
@@ -175,7 +178,7 @@ class Http:
         with self._sem_lock:
             self.__dict__.setdefault("rest", {})
             st = self.__dict__.setdefault("strikes", {})
-            if status in (403, 429, 522, 523, 0):
+            if status in (403, 429, 0) or status >= 500:
                 st[key] = st.get(key, 0) + 1
                 if st[key] >= 5:
                     self.rest[key] = time.time() + self.REST_HOURS * 3600
@@ -1338,9 +1341,18 @@ def check_news(cfg, state, http, t, budget=None):
     ecfg = ncfg.get("engines", {}) or {}
     solo = [(e, f'"{n}"' if " " in n or "." in n else n, "big") for n in ncfg.get("solo_names", []) for e in dict.fromkeys((us, gb))]
     bing_batch = []
+    # Bing allows one server roughly 1,400 searches before it starts refusing. Every job runs on a new
+    # server, so the count and any rest start again with each job; near the limit only the top names run.
+    job_id = os.environ.get("GITHUB_RUN_ID", "local")
+    used = st.get("bing_used") or {}
+    if used.get("job") != job_id:
+        used = {"job": job_id, "n": 0}
+        st.pop("bing_rest", None)
     if ecfg.get("bing", True) and not (st.get("bing_rest") and t < parse_iso(st["bing_rest"])):
-        bing_batch = solo + [(us, q, "brand") for q in ncfg.get("priority", [])] \
-            + rotate(big_core + rotation, cursors, "news_bing", ncfg.get("bing_per_run", 110))
+        bing_batch = solo + [(us, q, "brand") for q in ncfg.get("priority", [])]
+        room = ncfg.get("bing_per_job", 1150) - used["n"] - len(bing_batch)
+        if room > 0:
+            bing_batch += rotate(big_core + rotation, cursors, "news_bing", min(room, ncfg.get("bing_per_run", 110)))
     fails = [0]
     gap = ecfg.get("bing_gap_s", 0.25)
 
@@ -1392,6 +1404,8 @@ def check_news(cfg, state, http, t, budget=None):
             more = []
     if fails[0] >= 6:
         st["bing_rest"] = iso(t + dt.timedelta(minutes=15))
+    used["n"] += stats["bing"] + stats["bing_fail"]
+    st["bing_used"] = used
     results += more
     print(f"news searches: bing {stats['bing']} of {len(bing_batch)} ({stats['bing_fail']} failed), google {stats['google']} of {len(g_batch)}, "
           f"other engines {sum(len(i) for _, i in more)} items, rotation {len(rotation)}")
@@ -5109,7 +5123,7 @@ def main():
             got = CHECKS[name](cfg, state, http, t, budget)
             record_health(state, name, True, t)
         except Resting as e:
-            log(f"{name}: Resting ({e})")
+            log(f"{name}: {e}")
             record_health(state, name, False, t)
             got = []
         except Exception as e:

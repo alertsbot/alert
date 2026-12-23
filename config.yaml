@@ -169,7 +169,8 @@ news:
   # Bing News answers cloud servers in every market and carries the load. Google News allows a server
   # about 15 searches a minute and then blocks it for a long time, so it gets a small steady share
   # (each proxy in RADAR_PROXIES adds another share). GDELT refuses cloud servers most of the time.
-  bing_per_run: 220         # Bing rotation searches per cycle (the whole list comes round about every 30 minutes)
+  bing_per_run: 180         # Bing rotation searches per cycle (the whole list comes round in about 35 minutes)
+  bing_per_job: 1150        # Bing starts refusing a server after about 1,400 searches; each 25-minute job runs on a new server
   google_per_run: 10        # Google searches per cycle and connection, paced
   google_gap_s: 5           # seconds between Google searches on one connection
   google_rest_s: 900        # after a block Google is left alone this long (remembered between cycles)
