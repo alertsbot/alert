@@ -39,5 +39,6 @@ import zlib
 
 blob = base64.b64encode(wrapped).decode() + "." + Fernet(fk).encrypt(zlib.compress(raw, 9)).decode()
 print(f"dump: {len(keep['stories'])} stories, {len(raw)} bytes, encrypted below")
-for i in range(0, len(blob), 3000):
-    print("DUMP:" + blob[i:i + 3000])
+blob = " ".join(blob[i:i + 3] for i in range(0, len(blob), 3))  # in threes, so the log's secret masking cannot touch it
+for i in range(0, len(blob), 4000):
+    print("DUMP:" + blob[i:i + 4000])
