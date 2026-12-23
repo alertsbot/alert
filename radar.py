@@ -1524,18 +1524,26 @@ def check_pages(cfg, state, http, t, budget=None):
 
     with ThreadPoolExecutor(6) as ex:
         results = list(ex.map(one, pcfg.get("list", [])))
+    sigs = state.setdefault("pages_sig", {})
+    if not any(h for _, h in results) and results:
+        raise RuntimeError("no watched page could be read")
     for p, h in results:
         if not h:
             continue
         links = page_links(p, h)
-        old = set(st.get(p["name"], []))
+        sig = hashlib.sha1("|".join([p["url"], p.get("link_pattern", "."), p.get("text_pattern", "")]).encode()).hexdigest()[:10]
+        # first read of a page, or its address or patterns changed in config.yaml: record, do not alert
+        first = p["name"] not in st or sigs.get(p["name"]) != sig
+        sigs[p["name"]] = sig
+        old = set() if first else set(st.get(p["name"], []))
         cur = {l for l, _ in links}
-        if old:
-            for l, txt in links:
-                if l not in old:
-                    alerts.append(Alert(HIGH if p.get("high") else LOW, "pages", f"pg:{l}",
-                        f"{p['name']}: new item: {txt or l} {l}"))
-                    old.add(l)
+        fresh = [(l, txt) for l, txt in links if l not in old]
+        if not first and len(fresh) > max(8, len(cur) // 2):
+            fresh = []  # the whole page changed at once: a redesign, not 30 enforcement actions
+        if not first:
+            for l, txt in fresh:
+                alerts.append(Alert(HIGH if p.get("high") else LOW, "pages", f"pg:{l}",
+                    f"{p['name']}: new item: {txt or l} {l}"))
         st[p["name"]] = sorted(old | cur)[-1500:]
     return alerts
 
@@ -1551,7 +1559,13 @@ def check_courts(cfg, state, http, t, budget=None):
     seen = Seen(st.get("seen", []))
     alerts = []
     cur = state.setdefault("cursors", {})
-    for q in rotate(ccfg.get("recap", []), cur, "recap", ccfg.get("recap_per_run", 1)):
+    again = st.pop("retry", None)
+    if again and again.get("q") in ccfg.get("recap", []):
+        todo = [again["q"]]  # the rotation waits one cycle
+    else:
+        again = None
+        todo = rotate(ccfg.get("recap", []), cur, "recap", ccfg.get("recap_per_run", 1))
+    for q in todo:
         if budget and not budget.ok(35):
             break
         qk = hashlib.sha1(q.encode()).hexdigest()[:8]
@@ -1562,11 +1576,18 @@ def check_courts(cfg, state, http, t, budget=None):
             r.raise_for_status()
             items = parse_feed(r.text)
         except Exception as e:
-            log(f"courts: {type(e).__name__}")
+            n = (again or {}).get("n", 0) + 1
+            if n <= 2:
+                st["retry"] = {"q": q, "n": n}  # slow the first time, cached after: ask again next cycle
+            else:
+                log(f"courts: {type(e).__name__}")
             continue
+        st["ok"] = iso(t)
         if not items:
             continue
         st["queries"] = (st["queries"] + [qk])[-200:] if first else st["queries"]
+        names = [w.strip().strip('"') for w in re.split(r"\s+OR\s+", q)]
+        by_name = all(" " not in n for n in names)
         for it in items[:25]:
             k = "c:" + hashlib.sha1((it["link"] or it["title"]).encode()).hexdigest()[:14]
             if k in seen:
@@ -1575,9 +1596,14 @@ def check_courts(cfg, state, http, t, budget=None):
             d = parse_any_date(it["date"])
             if first or (d and t - d > dt.timedelta(days=ccfg.get("max_age_days", 10))):
                 continue
+            blob = (it["title"] + " " + it.get("summary", "")).lower()
+            if by_name and not any(n.lower() in blob for n in names):
+                continue  # the name only appears somewhere deep in a document: not a case about it
             when = f" Filed {d.day} {d:%b %Y}." if d else ""
-            alerts.append(Alert(HIGH, "pages", f"court:{k}",
-                                f"NEW US FEDERAL COURT CASE: {it['title'][:180]}.{when} Found by docket search for {q}. {it['link']}"))
+            note = cut(it.get("summary", ""), 160)
+            alerts.append(Alert(HIGH if by_name else LOW, "pages", f"court:{k}",
+                                f"NEW US FEDERAL COURT CASE: {it['title'][:180]}.{when} "
+                                + (f"{note} " if note else "") + f"Found by docket search for {q}. {it['link']}"))
     if due(state.setdefault("jobs", {}), "fedreg", t, ccfg.get("fedreg_every_minutes", 120)):
         for term in ccfg.get("federal_register", []):
             if budget and not budget.ok(15):
@@ -1604,6 +1630,9 @@ def check_courts(cfg, state, http, t, budget=None):
                                     f"FEDERAL REGISTER ({x.get('type') or 'document'}, {ag}): {str(x.get('title') or '')[:200]}. "
                                     f"Published {x.get('publication_date')}. {x.get('html_url') or ''}"))
     st["seen"] = seen.tail(8000)
+    st.setdefault("ok", iso(t))
+    if ccfg.get("recap") and t - parse_iso(st["ok"]) > dt.timedelta(hours=8):
+        raise RuntimeError("the court archive has not answered for 8 hours")
     return alerts
 
 
@@ -2134,7 +2163,7 @@ def parse_feed(text):
 
 AMBIGUOUS_BRANDS = {"stake", "shuffle", "duel", "thrill", "lucky", "moon", "shock", "degen", "flush", "yeet", "gamba", "toshi",
                     "limitless", "myriad", "ignition", "spartans", "easygo", "dicey", "bluff", "chancer", "winz", "yolo", "dope",
-                    "lottery", "casino", "gambling", "sportsbook", "kick", "oshi", "weiss", "goated", "vave", "rugs", "acebet"}
+                    "lottery", "casino", "gambling", "sportsbook", "kick", "oshi", "weiss", "goated", "vave", "rugs", "acebet", "razed"}
 
 
 TIPS_RE = re.compile(r"\b(odds|picks?|prediction|predictions|best bets?|betting tips?|tips|preview|parlay|props?|"

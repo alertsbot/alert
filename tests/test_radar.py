@@ -338,3 +338,38 @@ def test_host_that_refuses_is_left_alone():
     h._note("https://eth.blockscout.com/api/v2/x", 200)
     assert not h.resting("https://eth.blockscout.com/")
     assert not h.resting("https://www.bing.com/news")
+
+
+def test_pages_first_read_and_pattern_change_never_flood():
+    def cfg_for(pattern):
+        return {"pages": {"every_minutes": 0, "list": [{"name": "Reg", "url": "https://reg.example/news", "link_pattern": pattern, "high": True}]}}
+    page1 = '<a href="/news/a">Fine for operator A</a><a href="/about">About</a>'
+    page2 = page1 + '<a href="/news/b">Licence of operator B suspended</a>'
+    state = {}
+    assert radar.check_pages(cfg_for("/news/"), state, FakeHttp({"reg.example": page1}), T) == []
+    out = radar.check_pages(cfg_for("/news/"), state, FakeHttp({"reg.example": page2}), T + dt.timedelta(hours=1))
+    assert len(out) == 1 and "operator B" in out[0].text
+    # the pattern is widened in the config: links that were always there are not news
+    assert radar.check_pages(cfg_for("."), state, FakeHttp({"reg.example": page2}), T + dt.timedelta(hours=2)) == []
+    # a page that had no matching link yet still alerts on its first one
+    state = {}
+    assert radar.check_pages(cfg_for("/enforcement/"), state, FakeHttp({"reg.example": page1}), T) == []
+    out = radar.check_pages(cfg_for("/enforcement/"), state, FakeHttp({"reg.example": page1 + '<a href="/enforcement/1">Order</a>'}), T + dt.timedelta(hours=1))
+    assert len(out) == 1
+
+
+def test_courts_name_search_needs_the_name_in_the_title_and_retries_a_timeout():
+    cfg = {"courts": {"recap": ["Roobet"], "recap_per_run": 1, "federal_register": []}}
+    state = {}
+
+    def slow(url, body):
+        raise TimeoutError("read timed out")
+    assert radar.check_courts(cfg, state, FakeHttp({"courtlistener": slow}), T) == []
+    assert state["courts"]["retry"]["q"] == "Roobet"          # asked again next cycle
+    base = RECAP.replace("KalshiEX LLC v. Example State Gaming Board", "Old case")
+    radar.check_courts(cfg, state, FakeHttp({"courtlistener": base}), T + dt.timedelta(minutes=5))   # first good read records
+    two = base.replace("</feed>", """<entry><title>Doe v. Roobet and Raw Entertainment B.V.</title><link href="https://www.courtlistener.com/docket/7/doe-v-roobet/"/>
+<published>2026-12-23T11:00:00Z</published></entry><entry><title>United States v. Smith</title><link href="https://www.courtlistener.com/docket/8/us-v-smith/"/>
+<published>2026-12-23T11:00:00Z</published></entry></feed>""")
+    out = radar.check_courts(cfg, state, FakeHttp({"courtlistener": two}), T + dt.timedelta(minutes=10))
+    assert [("Roobet" in a.text.split("Found by")[0]) for a in out] == [True]     # the Smith case only mentions the name deep inside

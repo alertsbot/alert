@@ -188,7 +188,7 @@ news:
   # Searched every run in the core editions, and in every other edition in rotation (each edition every 1 to 2 runs).
   big_brands: [Stake.com, Stake casino, Stake.us, Easygo, Roobet, Shuffle.com, Rainbet, Rollbit, BC.Game, Gamdom,
                Duel.com, Duelbits, MetaWin, Yeet casino, Kick.com, Polymarket, Kalshi, Cloudbet, BetFury, Bitcasino,
-               Sportsbet.io, 1xBet, Winna, Razed, Thunderpick, "crypto casino", "prediction market", "sweepstakes casino",
+               Sportsbet.io, 1xBet, Winna, Razed.com, Razed casino, Thunderpick, Easygo Gaming, Easygo Entertainment, "crypto casino", "prediction market", "sweepstakes casino",
                # casinos FairGambling ranks or partners with, their owners and the companies behind them
                Goated.com, Goated casino, Thrill.com, Thrill casino, Gamba.com, 500 Casino, SolCasino, Dicey casino,
                Ed Craven, Bijan Tehrani, Tarek Mansour, Shayne Coplan, Medium Rare N.V., Sweepsteaks Limited,
@@ -288,10 +288,10 @@ pages:
   list:
     # --- regulators (every address below answered from the GitHub servers on 23 Dec 2026)
     - {name: UKGC news, url: "https://www.gamblingcommission.gov.uk/news/latest", link_pattern: "/news/article/", high: false}
-    - {name: UKGC public statements, url: "https://www.gamblingcommission.gov.uk/public-register/public-statements", link_pattern: "/public-register/public-statements/.+", high: true}
-    - {name: UKGC regulatory actions, url: "https://www.gamblingcommission.gov.uk/public-register/regulatory-actions", link_pattern: "/public-register/regulatory-actions/.+", high: true}
+    - {name: UKGC public statements, url: "https://www.gamblingcommission.gov.uk/public-register/public-statements/full", link_pattern: "/public-register/public-statement/", high: true}
+    - {name: UKGC regulatory actions, url: "https://www.gamblingcommission.gov.uk/public-register/regulatory-actions/full", link_pattern: "/public-register/regulatory-action/", high: false}
     - {name: Malta Gaming Authority news, url: "https://www.mga.org.mt/news/", link_pattern: "mga.org.mt/.+", high: false}
-    - {name: Curaçao Gaming Authority news, url: "https://www.cga.cw/news", link_pattern: ".", high: true}
+    - {name: Curaçao Gaming Authority news, url: "https://www.cga.cw/news", link_pattern: "/media/|\\.pdf|/news/.+", high: true}
     - {name: Curaçao Chronicle, url: "https://www.curacaochronicle.com/", link_pattern: "/post/", text_pattern: "gaming|casino|gambl|cga|licen", high: true}
     - {name: Anjouan Gaming news, url: "https://anjouangaming.com/news/", link_pattern: "anjouangaming.com/[^/]+/?$|/news/.+", high: true}
     - {name: Anjouan register page, url: "https://anjouangaming.com/public-register/", link_pattern: "enforcement|revoked|suspended|warning", high: true}
@@ -304,11 +304,8 @@ pages:
     - {name: DGOJ Spain, url: "https://www.ordenacionjuego.es/novedades", link_pattern: "novedades/.+|noticia", high: false}
     - {name: Brazil finance ministry news, url: "https://www.gov.br/fazenda/pt-br/assuntos/noticias", link_pattern: "/noticias/20", text_pattern: "apostas|bets|jogo|loteri", high: false}
     - {name: Czech police news, url: "https://policie.gov.cz/", link_pattern: "clanek|zprava", high: false}
-    - {name: Europol news, url: "https://www.europol.europa.eu/media-press/newsroom", link_pattern: "/newsroom/news/", high: false}
     # --- United States: federal and state
     - {name: CFTC press, url: "https://www.cftc.gov/PressRoom/PressReleases", link_pattern: "/PressRoom/PressReleases/", high: false}
-    - {name: CFTC product filings, url: "https://www.cftc.gov/IndustryOversight/IndustryFilings/TradingOrganizationProducts", link_pattern: ".", text_pattern: "kalshi|polymarket|qcx|crypto\\.com|nadex|forecast|event|sports|election", high: false}
-    - {name: OFAC recent actions, url: "https://ofac.treasury.gov/recent-actions", link_pattern: "/recent-actions/20", high: false}
     - {name: NY Attorney General, url: "https://ag.ny.gov/press-releases", link_pattern: "/press-release/", high: false}
     - {name: California Attorney General, url: "https://oag.ca.gov/news", link_pattern: "/news/press-releases/", high: false}
     - {name: New Jersey gaming enforcement, url: "https://www.njoag.gov/about/divisions-and-offices/division-of-gaming-enforcement-home/", link_pattern: ".", text_pattern: "order|fine|penalt|complaint|sweepstakes|prediction|illegal|cease|press", high: false}
@@ -385,7 +382,9 @@ x_accounts:
 # ================================================================ courts and filings
 # Primary documents, often days before any outlet writes them up.
 # recap: searches of CourtListener's archive of US federal court dockets, newest cases first, one search
-# per cycle (the search is slow). Keep each search short: long OR lists time out.
+# per cycle. A search that times out is asked again on the next cycle (the archive answers from its cache then).
+# A single name (Roobet, "Stake.us", "VGW" OR "Chumba") only counts when the case title or summary carries it;
+# a phrase ("sweepstakes casino") counts wherever the docket mentions it.
 # federal_register: US government rules and notices (CFTC, Treasury, FinCEN), checked every 2 hours.
 courts:
   recap_per_run: 1
