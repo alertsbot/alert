@@ -1,17 +1,22 @@
 # Casino radar
 
 Watches casinos, their wallets and contracts, freezes, hacks, licences, forums and news in dozens of
-languages, and messages you on Telegram. Runs every 10 minutes on GitHub for free.
+languages, and messages you on Telegram. Runs every 5 minutes on GitHub for free.
 
 ## What you get (Telegram, and Slack if set up)
 
 - **🚨 BREAKING**: its own message, with sound, the moment it is found. Only real emergencies: a casino contract or
   wallet drained, an admin change, stolen or parked money moving, a priority casino down or seized, a licence cluster
   going down, a gambling hack, or a news story the AI scores 85+ (police, regulator, hack). At most 8 a day.
+- **📡 New lead**: a quiet message (no sound) the moment a new story scores 70 or more, so you see it within
+  minutes instead of at the next digest. Up to 12 a day. Each story is sent once: later reports of the same event
+  are added to it as extra sources. Switch off with `digest.lead_min_score: 0`.
 - **🛰 Digest** at 08:00, 12:00, 16:00 and 20:00 (Madrid):
   1. a 2 to 3 sentence AI summary of what matters,
   2. **LAST 48 HOURS**: up to 8 stories, ranked, one line each with its date, source, "+N more sources", 🆕 if new since
-     the last digest, 🚨 if it was breaking, ✅ on FG if FairGambling already covered it,
+     the last digest, 🚨 if it was breaking, ✅ on FG if FairGambling already covered it, 📄 primary source (a filing,
+     a regulator page, the company's own post), 🌍 local outlet only (nobody else has it yet), 🔄 new step in a known
+     story, ⚠️ date not confirmed. A story keeps the score it was first shown with,
   3. **EARLIER THIS WEEK**: up to 5 older stories that got new coverage or are big,
   4. one footer line counting the routine stuff (small sites down, wallet moves, freezes, filtered items) and any
      warning (AI check failing, a data feed broken, many sites down at once = our network).
@@ -30,9 +35,18 @@ instead of being shown unfiltered; after 3 failed runs the rule-based filter is 
 
 ### Old articles
 
-Google News sometimes re-lists an old article with today's date. Before a news story scores high, the radar opens
-the article itself and reads its publication date. Anything older than 4 days drops to the bottom, and a story whose
-date can't be confirmed can still reach the digest but never rings as BREAKING. Settings: `news.date_*` in `config.yaml`.
+Some sites re-list, re-date or machine-translate old articles ("Last updated: today" on a 2022 story). Before a
+story scores 60 or more the radar opens the article, reads the date it was first published (never the "updated"
+date, and a date in the address wins), and has the AI read the opening lines for signs that the event is old.
+Older than 4 days: dropped to the bottom. Date not found: listed with ⚠️, capped at 69, never BREAKING. An outlet
+caught re-listing old stories twice is remembered for 45 days and its items start capped. Settings: `news.date_*`.
+
+### One event, one story
+
+Every item is named by the AI with the same few words for the same event. A later report of an event already
+stored is merged into that story (more sources, same score) instead of becoming a new line. A real new step
+(charges after arrests, a ruling) becomes its own line marked 🔄. Items already handled are remembered in order
+of last sighting, so an item still sitting in a feed never comes back as new.
 
 ### Slack
 
@@ -64,21 +78,24 @@ Everything else (big win payouts, fines, lawsuits, new licences) goes in the upd
 | Check | Scale | Fires when |
 |---|---|---|
 | **chains** | every new block on 7 chains (Ethereum, Polygon, BNB, Arbitrum, Base, Optimism, Etherlink); all watched wallets in one request per chain | watched wallet sends $250K+ to a **fresh address** or a **mixer/bridge**; casino wallet pays $2M+ (possible big win); watched contract changes owner/role, is upgraded or paused, or **sends out most of a token balance** (Betfin pool drain) |
-| **messages** | latest transactions of every watched wallet | readable text sent to or from a watched wallet (hack negotiations) |
+| **messages** | latest transactions of watched wallets (needs the optional `ETHERSCAN_API_KEY` secret: the free explorer blocks cloud servers) | readable text sent to or from a watched wallet (hack negotiations) |
 | **deposits** | daily deposits into every hot wallet and bankroll | deposits yesterday 75%+ below the 7-day average (the Betfin pattern) |
-| **wallets** | pinned + private list + every casino wallet labelled on Blockscout (116 brands, 4 chains, refreshed weekly) | hot wallet or bankroll loses 60% in 24h; parked money moves |
+| **wallets** | pinned + private list + discovered casino wallets; balances read straight from each chain's public node, hundreds of wallets per request | hot wallet or bankroll loses 60% in 24h, confirmed by a second read; parked money moves |
 | **freezes** | every USDT/USDC freeze on 7 chains + Tether's **pending** proposals | freeze batches; big freezes; a pending seizure; **a frozen wallet that traded with a casino wallet** |
 | **hacks** | DefiLlama hack database | new hack logged; gambling or $20M+ is urgent |
 | **tokens** | casino tokens | −20% in 6h or −25% in 24h |
 | **sites** | ~105 priority casinos + every Anjouan and Curaçao domain (~4,500), full sweep about every 30 min | maintenance, down, parked, **withdrawals paused / closing / security notice**, or **redirects to a new domain**; several on one licence = licence cluster |
 | **registers** | Anjouan (1,292 licences) every 6h, Curaçao certificates continuously | licence gone, status change, domains dropped, new licence with **copied brands** |
-| **outlets** | **1,270 outlet feeds** in 140 countries + every outlet Google News shows us (learned automatically, up to 8,000) + Reddit + court dockets | casino brand next to a trigger word; security/iGaming/court sources on any gambling story |
-| **news** | Google News in 41 editions (~640 searches, about 200 every 5 minutes, paced so Google does not block them) + **GDELT** (every news site it indexes worldwide, all languages, updated every 15 min) + **Bing News** in 4 English markets | big names (Stake, Polymarket, Kalshi, Roobet, Rainbet and about 25 more): any fresh headline goes to the AI, no keyword filter. Other brands and general news: brand + local trigger words first |
+| **outlets** | **1,270 outlet feeds** in 140 countries + every outlet the news search shows us (learned automatically) + CFTC, DOJ, FBI, SEC and Europol press feeds | casino brand next to a trigger word; security/iGaming/court sources on any gambling story. Non-English items about a big name or a gambling topic always go to the AI |
+| **news** | **Bing News** carries the load (it answers GitHub's servers in every market): the 16 top names one by one in the US and UK every cycle, plus about 110 rotating searches in 20 markets, so the whole list comes round about every 30 minutes. **Google News** gets a small paced share (it blocks servers after about 15 searches a minute; each proxy in `RADAR_PROXIES` adds a share). GDELT when it answers | big names (Stake, Polymarket, Kalshi, Roobet, Rainbet, Goated and about 40 more, with owners and parent companies): any fresh headline. Others: brand or gambling word next to a trigger word |
+| **courts** | CourtListener's archive of US federal dockets, 15 searches in rotation (Kalshi, Polymarket, Stake.us, Sweepsteaks, sweepstakes casino, crypto casino...) + the Federal Register | a new federal case or a new CFTC / Treasury notice, usually days before any outlet writes it up |
+| **x** | 22 public X accounts (casinos, founders, Polymarket, Kalshi, ZachXBT, Lookonchain, CFTC, UKGC), no login. X limits cloud servers, so some hours nothing comes back | a casino or founder posting news words (not promos); an investigator naming a gambling brand |
 | **telegram** | public Telegram channels (casino announcements, ZachXBT, Lookonchain, PeckShield, CertiK, Cyvers, SlowMist and other hack trackers) | casino channel posts maintenance/withdrawal/hack words; tracker posts a gambling story |
-| **forum** | BitcoinTalk scam + gambling boards, every run | new scam thread naming a casino; repeats |
-| **pages** | UKGC, Sweden, ACMA, KSA, ANJ, OFAC, Anjouan, Curaçao press, Czech police, NY AG, CFTC, Europol | new enforcement items |
+| **forum** | BitcoinTalk scam + gambling boards, every run (through the Ninjastic archive when BitcoinTalk shows a bot check) | new scam thread naming a casino; repeats |
+| **pages** | 28 regulator and enforcement pages every 30 min: UKGC news, public statements and regulatory actions, MGA, Curaçao CGA, Anjouan, Kahnawake, iGaming Ontario, KSA, Norway, Germany, Spain, Brazil, CFTC press and product filings, OFAC, NY and California AG, New Jersey, Michigan, Illinois, Washington, Nevada, Europol | any new item |
 
-The 5-hour report also lists any check that has stopped working, so you know the radar is healthy.
+A host that refuses the server five times in a row is left alone for 6 hours instead of slowing every run.
+Every digest names any source that has read nothing for 6 hours, so a blind spot is never silent.
 The first run only records the current state. Alerts start from the next run.
 
 ## Setup (public repo, about 15 minutes, once)
@@ -136,7 +153,7 @@ You need two things: the bot's **token** and your **chat ID**.
 ## Test locally (optional)
 
     pip install -r requirements.txt pytest
-    python -m pytest -q tests     # 62 offline tests, replays past stories
+    python -m pytest -q tests     # offline tests: memory, dates, merging, scoring, sources
     python radar.py --dry         # one live run, prints alerts instead of sending
 
 ## Running private instead
