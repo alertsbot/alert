@@ -89,7 +89,7 @@ jobs:
             n=$((n+1))
             if [ $n -eq 1 ]; then export RADAR_FORCE_DIGEST="$FIRST_DIGEST"; else export RADAR_FORCE_DIGEST=""; fi
             echo "cycle $n"
-            timeout 280 python radar.py --budget 170 || echo "cycle $n failed ($?)"
+            timeout 280 python radar.py --budget 150 || echo "cycle $n failed ($?)"
             left=$(( 300 - (SECONDS - start) ))
             if [ $left -gt 0 ] && [ $((SECONDS + left)) -lt $end ]; then sleep $left; fi
           done

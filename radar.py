@@ -56,6 +56,8 @@ def now():
 
 
 def iso(t):
+    if t.tzinfo is not None:
+        t = t.astimezone(dt.timezone.utc)
     return t.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
@@ -1682,6 +1684,8 @@ def check_courts(cfg, state, http, t, budget=None):
     One search per cycle in rotation, because the court search is slow."""
     ccfg = cfg.get("courts", {}) or {}
     st = state.setdefault("courts", {"seen": []})
+    if st.get("v") != 2:
+        st["v"], st["queries"] = 2, []  # cases are now remembered by docket: every search records once more first
     seen = Seen(st.get("seen", []))
     alerts = []
     cur = state.setdefault("cursors", {})
@@ -1715,7 +1719,8 @@ def check_courts(cfg, state, http, t, budget=None):
         names = [w.strip().strip('"') for w in re.split(r"\s+OR\s+", q)]
         by_name = all(" " not in n for n in names)
         for it in items[:25]:
-            k = "c:" + hashlib.sha1((it["link"] or it["title"]).encode()).hexdigest()[:14]
+            dk = re.search(r"/docket/(\d+)/", it["link"] or "")
+            k = "c:d" + dk.group(1) if dk else "c:" + hashlib.sha1((it["link"] or it["title"]).encode()).hexdigest()[:14]
             if k in seen:
                 continue
             seen.add(k)
@@ -1725,11 +1730,12 @@ def check_courts(cfg, state, http, t, budget=None):
             blob = (it["title"] + " " + it.get("summary", "")).lower()
             if by_name and not any(n.lower() in blob for n in names):
                 continue  # the name only appears somewhere deep in a document: not a case about it
-            when = f" Filed {d.day} {d:%b %Y}." if d else ""
-            note = cut(it.get("summary", ""), 160)
-            alerts.append(Alert(HIGH if by_name else LOW, "pages", f"court:{k}",
-                                f"NEW US FEDERAL COURT CASE: {it['title'][:180]}.{when} "
-                                + (f"{note} " if note else "") + f"Found by docket search for {q}. {it['link']}"))
+            when = f" Latest filing {d.day} {d:%b %Y}." if d else ""
+            note = cut(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html.unescape(it.get("summary", "")))).strip(), 160)
+            link = re.sub(r"(/docket/\d+/)\d+/", r"\1", it["link"] or "")  # the case page, not one document in it
+            alerts.append(Alert(LOW, "pages", f"court:{k}",
+                                f"US FEDERAL COURT DOCKET: {it['title'][:180]}.{when} "
+                                + (f"{note} " if note else "") + f"Found by docket search for {q}. {link}"))
     if due(state.setdefault("jobs", {}), "fedreg", t, ccfg.get("fedreg_every_minutes", 120)):
         for term in ccfg.get("federal_register", []):
             if budget and not budget.ok(15):
@@ -2853,30 +2859,96 @@ def same_story(s1, s2):
     return len(a & b) / len(a | b) >= 0.45 if s1[0] == "news" else a == b
 
 
-def event_twin(stories, it, t, days=5):
+HEAD_STOP = {"the", "and", "for", "its", "new", "are", "was", "has", "had", "not", "but", "who", "how", "why", "can", "may", "now", "out", "off",
+             "per", "via", "all", "any", "get", "got", "say", "set", "one", "two", "amid", "into", "from", "with", "that", "this", "have", "over",
+             "after", "will", "been", "their", "about", "more", "than", "were", "what", "when", "which", "says", "said"}
+
+
+def stem(w):
+    return (w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w)[:6]
+
+
+PLACES = {stem(w) for w in """afghanistan albania algeria argentina armenia australia austria azerbaijan bahamas bangladesh belarus belgium belize
+bolivia bosnia brazil bulgaria cambodia cameroon canada chile china colombia congo costa croatia cuba curacao cyprus czech denmark dominican
+ecuador egypt estonia ethiopia finland france georgia germany ghana gibraltar greece guatemala honduras hungary iceland india indonesia iran iraq
+ireland israel italy jamaica japan jordan kazakhstan kenya korea kosovo kuwait laos latvia lebanon lithuania luxembourg macau malaysia malta
+mexico moldova mongolia montenegro morocco myanmar nepal netherlands nicaragua nigeria norway pakistan panama paraguay peru philippines poland
+portugal qatar romania russia rwanda saudi senegal serbia singapore slovakia slovenia somalia spain sudan sweden swedish switzerland syria taiwan
+tanzania thailand tunisia turkey uganda ukraine uruguay uzbekistan venezuela vietnam zambia zimbabwe anjouan kahnawake ontario alberta quebec
+alabama alaska arizona arkansas california colorado connecticut delaware florida hawaii idaho illinois indiana iowa kansas kentucky louisiana
+maine maryland massachusetts michigan minnesota mississippi missouri montana nebraska nevada jersey york carolina dakota ohio oklahoma oregon
+pennsylvania tennessee texas utah vermont virginia washington wisconsin wyoming london dubai british french german italian spanish dutch
+thai indian chinese japanese korean turkish brazilian mexican nigerian kenyan australian canadian american""".split()}
+
+
+def head_stems(text):
+    """Key words of a headline: lowercase, plural s dropped, cut to 6 letters, filler words removed."""
+    head = news_parts(text)[0] if " http" in text else text
+    return {stem(w) for w in re.findall(r"[a-z]{3,}|\d{2,}[a-z]*", URL_RE.sub(" ", head).lower()) if w not in HEAD_STOP}
+
+
+GENERIC_STEMS = {stem(w) for w in """prediction market markets gambling casino casinos crypto online betting sports sportsbook illegal legal court
+police arrest arrested arrests million billion company platform players people their after over says report reports amid""".split()}
+
+
+def same_headline(a, b):
+    """Two headlines report the same thing. Only words that name something count (not "casino", "court",
+    "prediction market"): four shared ones, or three that make up 60% of the shorter headline, and neither
+    headline names a country or state the other does not (a Serbia licence is not a Brazil licence)."""
+    a, b = a - GENERIC_STEMS, b - GENERIC_STEMS
+    common = a & b
+    if len(common) < 3:
+        return False
+    pa, pb = a & PLACES, b & PLACES
+    if pa and pb and not (pa <= pb or pb <= pa):
+        return False
+    if (pa - b and pb) or (pb - a and pa):
+        return False
+    return len(common) >= 4 or len(common) / max(1, min(len(a), len(b))) >= 0.6
+
+
+def on_fairgambling(state, text):
+    """The FairGambling headline this item repeats, if any (our own recent headlines, from the site)."""
+    a = head_stems(text)
+    for title in ((state or {}).get("fg_index", {}) or {}).get("recent") or []:
+        if same_headline(a, head_stems(title)):
+            return title
+    return None
+
+
+def event_twin(stories, it, t, days=10):
     """An earlier story about the same event (the AI names every event with the same few words).
     Stricter than the digest merge: three shared words, or every word of the shorter name. A real
     new step (novelty follow_up) is never merged away: it becomes its own story."""
     f = it.get("facts") or {}
     name = f.get("story")
-    if not name or f.get("novelty") == "follow_up" or it["check"] in HARD_CHECKS:
+    if f.get("novelty") == "follow_up" or it["check"] in HARD_CHECKS:
         return None
-    wa = story_words(name)
-    if len(wa) < 2:
-        return None
+    wa = story_words(name) if name else set()
+    ha = head_stems(it["text"])
     for s in reversed(stories):
-        if s["check"] in HARD_CHECKS or t - parse_iso(s["first"]) > dt.timedelta(days=days):
+        if s["check"] in HARD_CHECKS or s.get("minor") or t - parse_iso(s["first"]) > dt.timedelta(days=days):
             continue
         wb = story_words((s.get("facts") or {}).get("story") or s.get("dstory") or "")
         common = wa & wb
-        if len(common) >= 3 or (len(common) >= 2 and len(common) == min(len(wa), len(wb))):
+        if len(wa) >= 2 and (len(common) >= 3 or (len(common) >= 2 and len(common) == min(len(wa), len(wb)))):
             return s
+        if len(ha) >= 3 and same_headline(ha, head_stems(s["text"])):
+            return s  # the same headline in other words, whatever the AI called it
     return None
 
 
 def add_to_stories(state, items, t, keep_hours=48):
     """Returns the items that start a new story; others are counted as extra sources."""
-    stories = [x for x in state.get("stories", []) if t - parse_iso(x["last"]) < dt.timedelta(hours=keep_hours)]
+    def kept(x):
+        age = t - parse_iso(x["last"])
+        if age >= dt.timedelta(hours=keep_hours):
+            return False
+        noise = x.get("minor") or x.get("ai_keep") in ("drop", "dup") or \
+            (x["check"] not in HARD_CHECKS and (x.get("ai_score") or 0) < 40 and x.get("ai_keep") is not None)
+        return age < dt.timedelta(hours=30) if noise else True  # noise is only kept long enough to merge repeats
+
+    stories = [x for x in state.get("stories", []) if kept(x)]
     new = []
     for it in items:
         sig = story_sig(it)
@@ -2896,12 +2968,16 @@ def add_to_stories(state, items, t, keep_hours=48):
         st = {"check": sig[0], "sig": sorted(sig[1]), "text": it["text"], "key": it["key"], "urgent": it["urgent"], "minor": it.get("minor", False),
               "level": it["level"], "first": iso(t), "last": iso(t), "sources": 1}
         for f in ("line", "ai_keep", "ai_score", "why", "also", "topic", "summary", "details", "foreign", "ai_failed", "rubric", "facts",
-                  "pub_checked", "old_article", "date_unsure", "early", "origin"):
+                  "pub_checked", "old_article", "date_unsure", "early", "origin", "analysis", "low_trust", "fg_dup"):
             if it.get(f) is not None:
                 st[f] = it[f]
         stories.append(st)
         new.append(st)
-    state["stories"] = stories[-6000:]
+    if len(stories) > 9000:  # over the cap the oldest noise goes first, never a real story
+        extra = len(stories) - 9000
+        drop = {id(x) for x in [x for x in stories if x.get("minor") or (x.get("ai_score") or 0) < 40][:extra]}
+        stories = [x for x in stories if id(x) not in drop][-9000:]
+    state["stories"] = stories
     return new
 
 
@@ -3183,7 +3259,7 @@ def topic(s):
 
 def still_urgent(cfg, s):
     """Re-check a stored story with today's rules, so old mistakes don't stay in the log."""
-    if s["key"].startswith("w:") and "WALLET DRAIN" in s["text"] and "sent out in 24h" not in s["text"] and "second read" not in s["text"]:
+    if s["key"].startswith("w:") and "WALLET DRAIN" in s["text"] and "sent out in 24h" not in s["text"]:
         return False  # drain alerts from before the confirmation check
     if s.get("ai_keep"):
         return s["ai_keep"] == "urgent" or (s["check"] in HARD_CHECKS and s.get("urgent") and s.get("ai_keep") != "update")
@@ -3337,8 +3413,13 @@ JUNK_RE = re.compile(r"^Now watching \d+ casino wallets|^Wallet discovery:|opini
 DOCKET_RE = re.compile(r"\bv\. [A-Z]")  # bare case names from the court opinions feed (not headlines that quote a case)
 
 
+MUTE = []  # digest.mute phrases, lowercase (set when the config is loaded)
+
+
 def junk(s):
-    """Never worth a line: housekeeping, spam messages, recoveries, docket titles."""
+    """Never worth a line: housekeeping, spam messages, recoveries, docket titles, muted stories."""
+    if MUTE and any(m in s["text"].lower() for m in MUTE):
+        return True
     txt = URL_RE.sub("", s["text"])
     head = disp(s, 400)[0]
     if s["check"] in ("wallets",) or JUNK_RE.search(head) or JUNK_RE.search(txt):
@@ -3349,7 +3430,7 @@ def junk(s):
         body = re.search(r'"(.*)"', txt)
         if not body or len(re.findall(r"[A-Za-z]", body.group(1))) < 6:
             return True  # "----" and other symbol spam
-    if s["key"].startswith("w:") and "WALLET DRAIN" in s["text"] and "sent out in 24h" not in s["text"] and "second read" not in s["text"]:
+    if s["key"].startswith("w:") and "WALLET DRAIN" in s["text"] and "sent out in 24h" not in s["text"]:
         return True  # old unconfirmed drain alerts (the Rainbet false alarm)
     if s["check"] == "sites" and re.search(r" is back (up|online)", head):
         return True  # counted, not listed
@@ -3532,13 +3613,14 @@ FACT_BASE = {"money_lost": 82, "criminal": 75, "probe_opened": 65, "operator_fau
 FACT_SUBJ = {"big_brand": 15, "prediction_market": 10, "known_online": 0, "online_general": -25,
              "sports_or_landbased": -35, "not_gambling": -45}
 FACT_SCALE = {"major": 5, "normal": 0, "minor": -10}
-FACT_NEW = {"new": 5, "follow_up": 0, "repeat": -25}
+FACT_NEW = {"new": 5, "follow_up": 0, "repeat": -40}
 FACTS_GUIDE = """Do not invent a score. Answer these fixed questions for each item; the score is computed from your answers, so answer them the same way every time for the same kind of story.
 - event: money_lost (hack, drain, exit scam, insolvency, casino-wide frozen withdrawals) | criminal (arrest, detention, raid, charges, conviction, sentence) | probe_opened (police, prosecutor or regulator opens or reopens an investigation, no arrests yet) | operator_fault (operator admits or is shown to have rigged odds, wrong RTP, biased game; refunds or payouts for it) | regulator_action (block, ban, fine, licence suspended or revoked) | market_exit (a brand leaves or stops serving a country or state) | lawsuit (civil suit, state or attorney general sues, or a company sues a regulator) | exposé (media, leak or data reveals hidden owners, deposits or wrongdoing) | business (sponsorship, partnership, funding, acquisition, launch, hiring) | law_policy (new law, bill, tax, rule proposal, policy debate) | big_win | data (statistics, reports, market figures) | complaint (players or forum users say a casino won't pay or is a scam) | other
 - subject: big_brand (the brand itself, its owners or staff: Stake, Stake.us, Easygo, Roobet, Shuffle, Rainbet, Rollbit, BC.Game, Gamdom, Duel, Duelbits, MetaWin, Yeet, Kick, Goated, Thrill, Gamba, 500 Casino, 1xBet, Cloudbet, BetFury, Bitcasino, Sportsbet.io, Winna, Razed, Thunderpick) | prediction_market (Polymarket, Kalshi or prediction markets in general) | known_online (another named online or crypto casino or sportsbook; also agents, affiliates or promoters of a big brand, when the brand itself is not the one acting or being targeted) | online_general (online or crypto gambling with no named brand, including police raids on unnamed illegal betting networks, sites or promoters) | sports_or_landbased (match fixing, football or sports betting scandals, land-based casinos, slot halls, local betting rings with no online brand) | not_gambling
 - Borderline cases, answer them this way every time: any named casino, sportsbook, betting or lottery site that operates online is known_online, never not_gambling. not_gambling only when nothing in the item involves gambling, betting or prediction markets. Police, prosecutors or courts acting against a person or company is criminal, never other. A government or regulator blocking, banning, fining or licensing is regulator_action, never business. Use other only when no category fits at all.
 - scale: major only for losses or deposits of $10M or more, 50 or more people arrested, or a whole country losing access to a big brand; minor for a single small case, small sums or a local matter; otherwise normal
 - novelty: new (first report of this event) | follow_up (a real new step in a known story: charges after arrests, a verdict, a reopened case) | repeat (another outlet re-reporting an event already in the list or already known, with no new fact)
+- An explainer, opinion, "what it means" or reaction article about an event that is already known adds no new fact: it is repeat, whoever publishes it and however big the brand. So is a small site rewriting a story days later.
 - fg_covered: true when the item reports the same event as one of the Recent FairGambling headlines (even if worded differently, from another outlet or days later), unless it adds a real new step. A late re-report of an event FairGambling already covered is fg_covered true and novelty repeat.
 - origin: where the item itself comes from: official_document (a court filing or docket, a regulator's notice, register or press page, a government document, the company's own statement or post, an on-chain record) | local_outlet (a local, regional or non-English outlet reporting it itself) | trade_press (an iGaming, betting or crypto trade outlet) | mainstream (a large international outlet or news wire) | social (forum threads and posts by ordinary users)
 - story: 3 to 6 lowercase words naming the event: place or brand plus what happened, for example "turkey polymarket promoter arrests". Use the same words for every item about the same event."""
@@ -3581,9 +3663,10 @@ AI_TOOL = {
     "name": "judge",
     "description": "Your verdict on every numbered item.",
     "input_schema": {"type": "object", "required": ["items"], "properties": {"items": {"type": "array", "items": {
-        "type": "object", "required": ["id", "keep", "topic", "line", "event", "subject", "scale", "novelty", "story"],
+        "type": "object", "required": ["id", "ref", "keep", "topic", "line", "event", "subject", "scale", "novelty", "story"],
         "properties": {
             "id": {"type": "integer"},
+            "ref": {"type": "string", "description": "the code in <> at the start of the item this verdict is for, copied exactly"},
             "keep": {"type": "string", "enum": ["urgent", "update", "report", "drop"]},
             "topic": {"type": "string", "enum": ["hack", "down", "onchain", "police", "court", "regulation",
                                                   "business", "players", "forum", "other"]},
@@ -3667,6 +3750,23 @@ BIG_COMPLAINT_RE = re.compile(r"\$\s?\d+(\.\d+)?\s?(m|million|b|billion)\b|all (
                               r"withdrawals? (paused|suspended|halted) (for|across)|regulator|court|police|lawsuit|class action", re.I)
 
 
+FIT_STOP = {"that", "with", "from", "this", "have", "over", "after", "into", "says", "said", "will", "been", "their", "about",
+            "more", "than", "were", "what", "when", "which", "online", "casino", "gambling", "betting", "crypto", "news"}
+
+
+def fit_words(text):
+    return {w[:6] for w in re.findall(r"[a-z0-9]{4,}", URL_RE.sub(" ", text or "").lower())} - {w[:6] for w in FIT_STOP}
+
+
+def verdict_fits(text, verdict):
+    """True when the AI's one-line summary shares at least one real word with the item it is attached to.
+    Items in another script (not yet translated) cannot be compared and pass."""
+    if NON_LATIN.search(text or ""):
+        return True
+    a, b = fit_words(text), fit_words(verdict)
+    return not a or not b or bool(a & b)
+
+
 def ai_review(cfg, http, items, state=None):
     """Claude reads the new items, sorts them and writes one clear English line each.
     Safety rails in code: measured facts are never hidden, rule-urgent items never go below the
@@ -3684,7 +3784,7 @@ def ai_review(cfg, http, items, state=None):
         if state is not None:
             state["ai_error"] = f"monthly AI budget reached (${spend:.2f})"
         return None
-    jm = acfg.get("judge_minor", "auto")
+    jm = acfg.get("judge_minor", False)
     if jm == "auto":
         # items the keyword filter doubts are also shown to the AI while spending runs below half of the
         # month's budget so far (a missed story costs more than a few cents)
@@ -3710,11 +3810,13 @@ def ai_review(cfg, http, items, state=None):
                 ongoing.append("- " + cut(disp(s)[0], 120))
             if len(ongoing) >= 12:
                 break
-    rows = []
+    rows, by_ref = [], {}
     for i, it in enumerate(batch, 1):
         rule = "urgent" if it["urgent"] else ("report" if it.get("minor") else "update")
         kind = CATS.get(it["check"], ("", it["check"]))[1]
-        rows.append(f"{i}. [{kind}] (filter: {rule}) {cut(plain(it['text']), 420)}")
+        ref = "r" + hashlib.sha1(f"{i}|{it.get('key')}".encode()).hexdigest()[:5]
+        by_ref[ref] = (i, it)
+        rows.append(f"{i}. <{ref}> [{kind}] (filter: {rule}) {cut(plain(it['text']), 420)}")
     known_ev = []
     if state:
         seen_ev = set()
@@ -3722,14 +3824,14 @@ def ai_review(cfg, http, items, state=None):
             nm = (s.get("facts") or {}).get("story") or s.get("dstory")
             if not nm or nm in seen_ev or (s.get("ai_score") or 0) < 40 or s["check"] in HARD_CHECKS:
                 continue
-            if t_now and t_now - parse_iso(s["first"]) > dt.timedelta(days=4):
+            if t_now and t_now - parse_iso(s["first"]) > dt.timedelta(days=14):
                 break
             seen_ev.add(nm)
             known_ev.append(f"- {nm}: {cut(disp(s)[0], 90)}")
-            if len(known_ev) >= 45:
+            if len(known_ev) >= 90:
                 break
     head = ("Ongoing stories (last 3 days):\n" + ("\n".join(ongoing) or "- none")
-            + "\n\nEvents already reported in the last 4 days (story words: headline). An item about one of these is novelty repeat "
+            + "\n\nEvents already reported in the last 14 days (story words: headline). An item about one of these is novelty repeat "
               "with the same story words, unless it adds a real new step (then follow_up):\n" + ("\n".join(known_ev) or "- none")
             + "\n\nNew items:\n")
     fg_recent = "\n".join("- " + x for x in ((state or {}).get("fg_index", {}).get("recent") or [])[:40]) or "- (not loaded yet)"
@@ -3786,14 +3888,25 @@ def ai_review(cfg, http, items, state=None):
         state["ai_ok"] = state.get("ai_ok", 0) + 1
     data = {"items": verdicts}
     dups = []
+    misfit = 0
     for d in data.get("items", []):
-        try:
-            it = batch[int(d["id"]) - 1]
-        except (KeyError, ValueError, IndexError, TypeError):
-            continue
+        # the verdict is matched by the code it echoes, never by its position: a model that loses count
+        # once would otherwise hang every later verdict on the wrong story
+        hit = by_ref.get(str(d.get("ref") or "").strip().strip("<>"))
+        by_code = hit is not None
+        if not hit:
+            try:
+                hit = (int(d["id"]), batch[int(d["id"]) - 1])  # no usable code: fall back to the number, checked below
+            except (KeyError, ValueError, IndexError, TypeError):
+                misfit += 1
+                continue
+        d["id"], it = hit
         keep = d.get("keep") if d.get("keep") in ("urgent", "update", "report", "drop") else None
         if not keep:
             continue
+        if (keep != "drop" or not by_code) and not verdict_fits(it["text"], f"{d.get('line') or ''} {d.get('story') or ''}"):
+            misfit += 1
+            continue  # the summary is about some other item: no verdict, judged again next cycle
         line = cut(str(d.get("line") or ""), 160)
         if line and not NON_LATIN.search(line):
             it["line"] = line
@@ -3848,7 +3961,8 @@ def ai_review(cfg, http, items, state=None):
             same = int(d.get("same_as")) if d.get("same_as") not in (None, "", "null") else None
         except (TypeError, ValueError):
             same = None
-        if same and same != int(d["id"]) and 0 < same <= len(batch) and not it["urgent"]:
+        if same and same != int(d["id"]) and 0 < same <= len(batch) and not it["urgent"] \
+                and len(fit_words(it["text"]) & fit_words(batch[same - 1]["text"])) >= 2:
             dups.append((it, batch[same - 1]))
             continue
         if keep == "urgent":
@@ -3863,9 +3977,13 @@ def ai_review(cfg, http, items, state=None):
         src = news_parts(it["text"])[1].split(" · ")[0]
         if src and src not in target.setdefault("also", []):
             target["also"].append(src)
+    if misfit:
+        log(f"ai: misfit verdicts {misfit}")
     for it in batch:
         if it.get("ai_keep"):
             it.pop("ai_pending", None)
+        elif it not in failed and it not in deferred:
+            it["ai_pending"] = it.get("ai_pending", 0) + 1  # no usable verdict came back: asked again next cycle
     return True
 
 
@@ -4137,7 +4255,8 @@ def check_dates(cfg, http, items, t, state=None, recheck=False, limit=None):
         rel[k] = [x for x in rel[k] if t - parse_iso(x) < dt.timedelta(days=45)]
         if not rel[k]:
             rel.pop(k)
-    relister = lambda it: any(len(rel.get(k, [])) >= 2 for k in source_keys(it))
+    always = {x.lower() for x in ncfg.get("relisters", [])}  # outlets known to re-date old articles
+    relister = lambda it: any(len(rel.get(k, [])) >= 2 or k.replace("src:", "") in always for k in source_keys(it))
 
     def old(it, when):
         it["ai_score"] = min(it.get("ai_score") or 0, 15)
@@ -4216,17 +4335,75 @@ def check_dates(cfg, http, items, t, state=None, recheck=False, limit=None):
         it["urgent"] = False
 
 
+def sent_usd(txt):
+    """Dollar amount an on-chain alert says was sent (the first "sent $X"). None when it names none."""
+    m = re.search(r"\bsent \$([\d,]+(?:\.\d+)?)\s?([KMB]?)", txt)
+    if not m:
+        return None
+    try:
+        return float(m.group(1).replace(",", "")) * {"": 1, "K": 1e3, "M": 1e6, "B": 1e9}[m.group(2)]
+    except ValueError:
+        return None
+
+
+ANALYSIS_RE = re.compile(r"what (it|this|that) means|what to know|what we know|explained\b|explainer|raises? questions|here.s (what|why|how)|"
+                         r"everything you need to know|why it matters|(^|[\s\[\]])(opinion|analysis|comment|column|editorial|review|guide)\s?[:|]|"
+                         r"\bhow to\b|\btop \d+\b|\bbest \w+ (casinos?|sites|apps|bonus)", re.I)
+
+
+def apply_caps(cfg, items, state=None):
+    """Rules the AI's own score cannot override: news FairGambling already published, commentary on known news,
+    content farms, small on-chain moves."""
+    ncfg = cfg.get("news", {}) or {}
+    low = {x.lower() for x in ncfg.get("low_trust", [])}
+    for it in items:
+        sc = it.get("ai_score")
+        if sc is None:
+            continue
+        if it["check"] in ("news", "outlets", "telegram", "x", "forum") and (it.get("facts") or {}).get("novelty") != "follow_up":
+            ours = on_fairgambling(state, it["text"])
+            if ours:
+                it["fg_dup"] = ours  # another outlet reporting, later, what we already published
+                it["ai_score"] = sc = min(sc, 30)
+                it["urgent"] = False
+                if it.get("ai_keep") in ("urgent", "update"):
+                    it["ai_keep"] = "report"
+        if it["check"] in ("news", "outlets", "telegram", "x"):
+            head = news_parts(it["text"])[0] if it["check"] in ("news", "outlets") else it["text"]
+            if ANALYSIS_RE.search(head) and (it.get("facts") or {}).get("novelty") != "follow_up":
+                it["analysis"] = True  # "what it means", explainers, opinion: no new fact in it
+                it["ai_score"] = sc = min(sc, 55)
+                it["urgent"] = False
+                if it.get("ai_keep") == "urgent":
+                    it["ai_keep"] = "update"
+            if low and it["check"] in ("news", "outlets") and it.get("sources", 1) <= 1 \
+                    and any(k.replace("src:", "") in low for k in source_keys(it)):
+                it["low_trust"] = True  # a site that rewrites other outlets: listed, never a lead on its own
+                it["ai_score"] = sc = min(sc, ncfg.get("low_trust_max_score", 65))
+                it["urgent"] = False
+        if it.get("key", "").startswith(("out:", "w:")):
+            usd = sent_usd(it["text"])
+            if it["key"].startswith("w:") or (usd is not None and usd < (cfg.get("digest", {}) or {}).get("onchain_instant_min_usd", 500000)):
+                it["ai_score"] = min(sc, 55)
+
+
 def instant_worthy(cfg, s):
     """Breaking news only: worth a phone buzz right now. Everything else waits for the digest."""
     k, txt = s["key"], s["text"]
     dcfg = cfg.get("digest", {}) or {}
-    if k.startswith(("drain:", "adm:", "fan:", "w:")):
-        return True  # contract drained, admin change, money fanning out, wallet drained
+    if k.startswith("w:"):
+        return False  # one wallet's balance falling is routine (hot wallets are swept daily): digest at most
+    if k.startswith(("drain:", "adm:", "fan:")):
+        return True  # contract drained, admin change, money fanning out
+    if s.get("ai_score") is not None and s["ai_score"] < 50 and s["check"] in HARD_CHECKS:
+        return False  # a measured fact the AI itself rates as minor (a small site down, a tiny transfer)
     if k.startswith("lic:"):
         return known_site(cfg, txt)  # a licence cluster only matters when a known casino is in it
     if k.startswith("out:"):
         # a casino moving money is routine; only stolen, parked or laundered money is news
-        return "PARKED" in txt or "SUSPECT WALLET MOVED" in txt or any(m in txt for m in mixers(cfg))
+        usd = sent_usd(txt)
+        big = usd is None or usd >= dcfg.get("onchain_instant_min_usd", 500000)
+        return big and ("PARKED" in txt or "SUSPECT WALLET MOVED" in txt or any(m in txt for m in mixers(cfg)))
     if k.startswith("msg:"):
         return s.get("level") == HIGH
     if k.startswith("site:"):
@@ -4235,6 +4412,8 @@ def instant_worthy(cfg, s):
         return s.get("level") == HIGH and GAMBLING_HACK_RE.search(txt) is not None
     if s["check"] in ("news", "outlets", "telegram", "forum", "x", "pages", "register"):
         if s.get("ai_score") is not None:
+            if s["check"] in ("news", "outlets") and (s.get("pub_checked") in (None, "skipped") or s.get("analysis")):
+                return False  # never ring before the article's date is confirmed, and never for commentary
             return s.get("ai_keep") == "urgent" and s["ai_score"] >= dcfg.get("instant_min_score", 85)
         return bool(s.get("urgent")) and topic(s) in ("hack", "police")
     return False
@@ -4409,11 +4588,12 @@ def ai_backfill(cfg, http, state, t, limit=160):
     items = [{"key": s["key"], "check": s["check"], "level": s["level"], "text": s["text"],
               "urgent": bool(s.get("urgent")), "minor": False} for s in cands]
     ai_review(cfg, http, items, state)
+    apply_caps(cfg, items, state)
     for s, it in zip(cands, items):
         if "ai_pending" in it:
             continue  # the AI failed: try again before the next digest
         s["backfilled"] = RUBRIC
-        for f in ("line", "ai_keep", "ai_score", "why", "topic", "summary", "details", "rubric"):
+        for f in ("line", "ai_keep", "ai_score", "why", "topic", "summary", "details", "rubric", "facts", "analysis", "low_trust", "fg_dup"):
             if it.get(f) is not None:
                 s[f] = it[f]
         s["urgent"], s["minor"] = it["urgent"], it.get("minor", False)
@@ -4462,6 +4642,12 @@ def ai_rerank(cfg, http, state, cands, slugs):
         fixed = f" [SCORED {s['dscore']}: keep]" if s.get("dscore") is not None else ""
         rows.append(f"{i}. ({when_str(cfg, s['first'])}; {meta or s['check']}){flag}{fixed} {head}")
     # new items in groups of 15 (answers never get cut off); every group also sees the already-scored ones
+
+    def fits(d):
+        # a vote whose story name has nothing in common with the candidate it is numbered for is a miscount
+        i = int(d["id"])
+        return 0 < i <= len(cands) and verdict_fits(cands[i - 1].get("line") or cands[i - 1]["text"], f"{d.get('story') or ''} {d.get('why') or ''}")
+
     old_rows = [r for r, s in zip(rows, cands) if s.get("dscore") is not None]
     new_rows = [r for r, s in zip(rows, cands) if s.get("dscore") is None]
     groups = [old_rows + new_rows[k:k + 15] for k in range(0, len(new_rows), 15)]
@@ -4483,7 +4669,8 @@ def ai_rerank(cfg, http, state, cands, slugs):
                 continue
             for d in res.get("items", []):
                 try:
-                    votes.setdefault(int(d["id"]), []).append(d)
+                    if fits(d):
+                        votes.setdefault(int(d["id"]), []).append(d)
                 except (KeyError, TypeError, ValueError):
                     pass
     fg_of = lambda i: bool(slugs and 0 < i <= len(cands) and on_fg(cands[i - 1], slugs))
@@ -4494,7 +4681,7 @@ def ai_rerank(cfg, http, state, cands, slugs):
         res, e = one(g)
         for d in (res or {}).get("items", []):
             try:
-                if int(d["id"]) in third:
+                if int(d["id"]) in third and fits(d):
                     votes[int(d["id"])].append(d)
             except (KeyError, TypeError, ValueError):
                 pass
@@ -4727,6 +4914,33 @@ def deliver(cfg, state, http, alerts, t, dry):
     and to Slack when SLACK_WEBHOOK_URL is set."""
     tcfg = cfg.get("telegram", {})
     dcfg = cfg.get("digest", {}) or {}
+    MUTE[:] = [str(x).lower() for x in dcfg.get("mute", []) if str(x).strip()]
+    if state.get("fit_v") != 1:
+        # One-time repair. On 23 Dec 2026 from 16:00 UTC the AI's verdicts were hung on the wrong stories
+        # (an obituary carried a wallet alert's summary and score). Every verdict from that window, and any
+        # older one that is plainly about another item, is cleared; real news stories are judged again.
+        state["fit_v"] = 1
+        n_clear = n_again = 0
+        for s in state.get("stories", []):
+            if not s.get("line"):
+                continue
+            wrong = not verdict_fits(s["text"], f"{s['line']} {(s.get('facts') or {}).get('story') or ''}")
+            if not (wrong or s["first"] >= "2026-12-23T16:00:00Z"):
+                continue
+            for f in ("line", "why", "summary", "details", "facts", "topic", "dfix", "dscore", "dfixwhy", "dfixstory", "dfix_fg", "dfix_r",
+                      "shown", "lead", "instant", "ai_keep", "ai_score", "rubric", "backfilled", "analysis", "low_trust", "date_unsure"):
+                s.pop(f, None)
+            n_clear += 1
+            s["urgent"] = False
+            if s["check"] in HARD_CHECKS:
+                s["minor"] = False
+            elif classify(cfg, {"check": s["check"], "key": s["key"], "text": s["text"], "level": s.get("level", LOW)}) == "major":
+                s["minor"] = False  # judged again below, a batch per cycle
+                n_again += 1
+            else:
+                s["minor"], s["ai_keep"], s["ai_score"] = True, "drop", 0
+        state["rejudge"] = n_again
+        print(f"repair: {n_clear} verdicts cleared, {n_again} stories to judge again")
     sent = Seen(state.get("sent", []))
     fresh = []
     for a in alerts:
@@ -4746,8 +4960,24 @@ def deliver(cfg, state, http, alerts, t, dry):
     if ai_on():
         fg_index(cfg, http, state, t)  # our own recent headlines teach the AI what we cover (cached 3h)
     ai_review(cfg, http, batch, state)
+    apply_caps(cfg, batch, state)
+    if ai_on() and state.get("rejudge") and time.time() < DEADLINE[0] - 40:
+        ai_backfill(cfg, http, state, t, limit=80)  # the repaired stories, newest first
+        left = sum(1 for s in state.get("stories", []) if s.get("rubric") != RUBRIC and s.get("backfilled") != RUBRIC
+                   and s["check"] not in HARD_CHECKS and not s.get("minor") and t - parse_iso(s["first"]) <= dt.timedelta(days=2))
+        state["rejudge"] = left
+        if not left:
+            state.pop("rejudge", None)
     if ai_on():
         check_dates(cfg, http, batch, t, state)
+        # stored stories that never got a date verdict (a busy cycle) are checked now, best score first,
+        # so nothing reaches a digest unchecked
+        h48 = dt.timedelta(hours=dcfg.get("recent_hours", 48))
+        pending = [s for s in state.get("stories", [])[-3000:] if s["check"] in ("news", "outlets")
+                   and s.get("pub_checked") in (None, "skipped") and (s.get("ai_score") or 0) >= 60
+                   and t - parse_iso(s["first"]) <= h48 and visible(s)]
+        if pending and time.time() < DEADLINE[0] - 45:
+            check_dates(cfg, http, pending, t, state, recheck=True, limit=8)
     hold = []
     if ai_on():
         for it in batch:
@@ -4761,7 +4991,7 @@ def deliver(cfg, state, http, alerts, t, dry):
     state["ai_queue"] = hold[-400:]
     ready = [it for it in batch if it not in hold]
     state["inbox"] = (state.get("inbox", []) + ready)[-tcfg.get("inbox_size", 5000):]
-    new_stories = add_to_stories(state, ready, t, keep_hours=dcfg.get("keep_days", 7) * 24)
+    new_stories = add_to_stories(state, ready, t, keep_hours=max(dcfg.get("memory_days", 14), dcfg.get("keep_days", 7)) * 24)
     out = []  # (text, kind, silent)
 
     # instant alerts: breaking only, capped per day; the rest waits for the digest
@@ -4786,8 +5016,14 @@ def deliver(cfg, state, http, alerts, t, dry):
     manual = os.environ.get("RADAR_FORCE_DIGEST") == "1"  # "Run workflow" clicked on GitHub
     if lead_min and not (slot or manual):  # with a digest in the same run the stories are in it anyway
         lead_log = [x for x in state.get("lead_log", []) if t - parse_iso(x) < dt.timedelta(hours=24)]
-        leads = [s for s in new_stories if not s.get("instant") and visible(s) and digest_ok(cfg, s)
-                 and (s.get("ai_score") or 0) >= lead_min and not s.get("old_article")
+        told = [head_stems(x["text"]) for x in state.get("stories", [])
+                if (x.get("lead") or x.get("instant") or x.get("shown")) and t - parse_iso(x["first"]) < dt.timedelta(days=5)]
+        fresh_fact = lambda s: (s.get("facts") or {}).get("novelty") in ("new", "follow_up") and not s.get("analysis") \
+            and not s.get("low_trust") and not s.get("fg_dup") \
+            and not (s["check"] in ("news", "outlets") and s.get("pub_checked") in (None, "skipped")) \
+            and not any(len(head_stems(s["text"]) & h) >= 3 for h in told)
+        leads = [s for s in new_stories if not s.get("instant") and visible(s) and digest_ok(cfg, s) and fresh_fact(s)
+                 and (s.get("ai_score") or 0) >= lead_min and not s.get("old_article") and not s.get("date_unsure")
                  and s["check"] in ("news", "outlets", "telegram", "forum", "x", "pages", "register")]
         leads = sorted(leads, key=lambda s: -(s.get("ai_score") or 0))[:max(0, dcfg.get("max_leads_per_day", 12) - len(lead_log))][:4]
         if leads:
@@ -4805,8 +5041,11 @@ def deliver(cfg, state, http, alerts, t, dry):
             # stories stored before their date could be confirmed get one more check before they are ranked
             h48 = dt.timedelta(hours=dcfg.get("recent_hours", 48))
             again = [s for s in state.get("stories", []) if t - parse_iso(s["first"]) <= h48 and visible(s)]
-            if time.time() < DEADLINE[0] - 70:
-                check_dates(cfg, http, again, t, state, recheck=True, limit=8)
+            if time.time() < DEADLINE[0] - 40:
+                check_dates(cfg, http, again, t, state, recheck=True, limit=12)
+            for s in again:
+                if s["check"] in ("news", "outlets") and s.get("pub_checked") in (None, "skipped") and (s.get("ai_score") or 0) >= 60:
+                    s["date_unsure"] = True  # still no verdict: listed with the warning, never as a top story
         out.append((format_digest(cfg, state, http, t), "digest", dcfg.get("silent", False)))
         if slot:  # a manual digest does not use up the scheduled one
             state["digest_slot"] = slot

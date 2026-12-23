@@ -41,12 +41,28 @@ date, and a date in the address wins), and has the AI read the opening lines for
 Older than 4 days: dropped to the bottom. Date not found: listed with ⚠️, capped at 69, never BREAKING. An outlet
 caught re-listing old stories twice is remembered for 45 days and its items start capped. Settings: `news.date_*`.
 
+### What never rings
+
+- **A wallet balance falling.** Hot wallets are swept every day, so a single wallet dropping is never BREAKING and
+  is not listed. A suspect or parked wallet moving money rings only from $500,000 (`digest.onchain_instant_min_usd`).
+- **News FairGambling already published.** An item that repeats one of our own recent headlines is capped at 30.
+- **Commentary.** "What it means", explainers and opinion pieces about known news are capped at 55 and never sent
+  as a lead.
+- **Content farms.** Sites in `news.low_trust` are listed at 65 or less and never sent as a lead on their own.
+- **Anything without a confirmed date.** No BREAKING and no lead until the article's publish date is read.
+- **Muted stories.** A phrase in `digest.mute` drops every alert that contains it.
+
+Every AI verdict must echo the code of the item it is for, and its summary must share words with that item.
+A verdict that fails either test is thrown away and the item is judged again.
+
 ### One event, one story
 
 Every item is named by the AI with the same few words for the same event. A later report of an event already
 stored is merged into that story (more sources, same score) instead of becoming a new line. A real new step
 (charges after arrests, a ruling) becomes its own line marked 🔄. Items already handled are remembered in order
-of last sighting, so an item still sitting in a feed never comes back as new.
+of last sighting, so an item still sitting in a feed never comes back as new. Real stories are remembered for 14 days
+(`digest.memory_days`) and two headlines that say the same thing in other words are merged even when the AI named
+them differently.
 
 ### Slack
 

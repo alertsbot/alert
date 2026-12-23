@@ -143,7 +143,7 @@ def test_event_twin_merges_the_same_event_only():
     assert radar.event_twin([old], same, T) is old
     assert radar.event_twin([old], step, T) is None      # a real new step stays its own story
     assert radar.event_twin([old], other, T) is None
-    stale = dict(old, first=radar.iso(T - dt.timedelta(days=9)))
+    stale = dict(old, first=radar.iso(T - dt.timedelta(days=12)))
     assert radar.event_twin([stale], same, T) is None
 
 
@@ -218,7 +218,7 @@ def test_courts_first_read_only_records_then_alerts():
     assert radar.check_courts(cfg, state, FakeHttp({"courtlistener": RECAP}), T) == []
     newer = RECAP.replace("docket/1/kalshi", "docket/2/kalshi-two").replace("Example State", "Second State")
     out = radar.check_courts(cfg, state, FakeHttp({"courtlistener": newer}), T + dt.timedelta(minutes=5))
-    assert len(out) == 1 and "NEW US FEDERAL COURT CASE" in out[0].text and "Second State" in out[0].text
+    assert len(out) == 1 and "US FEDERAL COURT DOCKET" in out[0].text and "Second State" in out[0].text
     assert radar.check_courts(cfg, state, FakeHttp({"courtlistener": newer}), T + dt.timedelta(minutes=10)) == []
 
 
@@ -254,7 +254,8 @@ def fake_ai(script):
                 continue
             f = next((v for k, v in script.items() if k.lower() in row.lower()), None) or \
                 {"event": "other", "subject": "not_gambling", "scale": "minor", "novelty": "new", "story": "unrelated item " + n}
-            d = dict(f, id=int(n), why="test")
+            m = radar.re.match(r"<(r[0-9a-f]{5})> ", row)
+            d = dict(f, id=int(n), why="test", ref=m.group(1) if m else "")
             if tool != "rank":
                 sc = radar.fact_score(d) or 0
                 d.update(keep="urgent" if sc >= 85 else ("update" if sc >= 40 else "drop"), line=row[:120], topic="police", score=sc)
@@ -289,21 +290,21 @@ def test_same_event_is_one_story_and_keeps_its_score(monkeypatch, capsys):
     state = {"digest_slot": radar.digest_due(CFG, {}, T)}   # the scheduled digest for this hour already went out
     t1 = T
     run_cycle(state, [A(radar.LOW, "news", "n:r1", "Rainbet licence suspended by Curaçao regulator - Curacao Daily · Curacao Daily https://curacao.example/rainbet"),
-                      A(radar.LOW, "news", "n:x1", "Five 1xBet agents arrested in Kathmandu - Nepal Post · Nepal Post https://nepal.example/1xbet")], t1, monkeypatch)
+                      A(radar.LOW, "news", "n:x1", "Five 1xBet promoters detained in Kathmandu - Nepal Post · Nepal Post https://nepal.example/1xbet")], t1, monkeypatch)
     first = {s["key"]: s for s in state["stories"]}
     assert {"n:r1", "n:x1"} <= set(first)
     lead_txt = capsys.readouterr().out
     assert "New lead" in lead_txt and "Rainbet" in lead_txt          # a strong story goes out at once, quietly
     # ten minutes later two more outlets report the same arrests
-    run_cycle(state, [A(radar.LOW, "news", "n:x2", "Police arrest five agents of 1xBet - Other Post · Other Post https://other.example/1xbet"),
-                      A(radar.LOW, "outlets", "o:x3", "Nepal: 1xBet agents held over illegal betting - Third · Third https://third.example/1xbet")],
+    run_cycle(state, [A(radar.LOW, "news", "n:x2", "Police detain five promoters of 1xBet - Other Post · Other Post https://other.example/1xbet"),
+                      A(radar.LOW, "outlets", "o:x3", "Nepal: 1xBet promoters held over illegal betting - Third · Third https://third.example/1xbet")],
               t1 + dt.timedelta(minutes=10), monkeypatch)
     xbet = [s for s in state["stories"] if "1xbet" in s["text"].lower()]
     assert len(xbet) == 1 and xbet[0]["sources"] >= 2, "three reports of one event are one story with more sources"
     assert "New lead" not in capsys.readouterr().out                 # and nobody is told twice
     # the alerts come round again (feeds keep listing them): nothing new
     n = len(state["stories"])
-    run_cycle(state, [A(radar.LOW, "news", "n:x2", "Police arrest five agents of 1xBet - Other Post · Other Post https://other.example/1xbet")],
+    run_cycle(state, [A(radar.LOW, "news", "n:x2", "Police detain five promoters of 1xBet - Other Post · Other Post https://other.example/1xbet")],
               t1 + dt.timedelta(minutes=20), monkeypatch)
     assert len(state["stories"]) == n
     # two digests in a row: the score a story was shown with stays the same
@@ -402,3 +403,120 @@ def test_general_bodies_only_count_gambling_items_in_any_language():
     p = {"name": "Police", "url": "https://police.example/prensa", "link_pattern": ".", "beat": True}
     got = [t for _, t in radar.page_links(p, page)]
     assert got == ["1 desarticulada red apuestas ilegales", "Polisi bongkar jaringan judi online bernilai miliaran"]
+
+
+# ------------------------------------------------------------------ 23 Dec 2026: what must not ring again
+def test_a_wallet_balance_falling_is_not_news():
+    s = story("w:eth:0xa26148", "WALLET DRAIN: Roobet 3 (eth 0xa26148…b521) fell 68% in 24h, $437,851 -> $139,960. Confirmed on a second read from the chain https://etherscan.io/address/0xa2",
+              T, check="wallet", level="HIGH", ai_score=100, ai_keep="urgent", urgent=True)
+    assert radar.junk(s) and not radar.instant_worthy(CFG, s) and not radar.still_urgent(CFG, s)
+
+
+def test_small_onchain_moves_and_minor_site_alerts_do_not_ring():
+    small = story("out:0x6cc5", "OUTFLOW: New wallet that got $300,000 from New wallet that got $366,248 from Duel.com sent $31,100 USDT to a FRESH address (0 txs) [SUSPECT WALLET MOVED]",
+                  T, check="chain", level="HIGH", ai_score=100, ai_keep="urgent", urgent=True)
+    big = dict(small, text=small["text"].replace("sent $31,100", "sent $2,400,000"))
+    assert not radar.instant_worthy(CFG, small) and radar.instant_worthy(CFG, big)
+    radar.apply_caps(CFG, [small])
+    assert small["ai_score"] <= 55
+    site = story("site:lottery.com:1", "lottery.com is down: DNS failure", T, check="sites", level="HIGH", ai_score=15, ai_keep="urgent", urgent=True)
+    assert not radar.instant_worthy(CFG, site)
+
+
+def test_commentary_and_content_farms_are_capped():
+    a = story("o:1", "[technosports.co.in] Stake US Exit: What It Means for Kick and Streamers https://technosports.co.in/kick-stake-us-exit-creator-deals/",
+              T, ai_score=87, ai_keep="update", facts={"novelty": "new"}, pub_checked="2026-12-23T19:48:37Z")
+    b = story("n:2", "[en-US] Curaçao revokes licence of crypto casino Example - Reuters (23 Dec 2026) https://reuters.example/x",
+              T, ai_score=88, ai_keep="urgent", urgent=True, facts={"novelty": "new"}, pub_checked="2026-12-23T10:00:00Z")
+    radar.apply_caps(CFG, [a, b])
+    assert a["analysis"] and a["low_trust"] and a["ai_score"] <= 55
+    assert b["ai_score"] == 88 and not b.get("analysis") and radar.instant_worthy(CFG, b)
+    unchecked = dict(b, pub_checked=None)
+    assert not radar.instant_worthy(CFG, unchecked)      # no date verdict, no buzz
+
+
+def test_a_repeat_never_ranks_like_news():
+    base = {"event": "market_exit", "subject": "big_brand", "scale": "major"}
+    assert radar.fact_score(dict(base, novelty="new")) >= 85
+    assert radar.fact_score(dict(base, novelty="repeat")) < 50
+
+
+def test_courts_many_documents_of_one_docket_are_one_alert():
+    cfg = {"courts": {"recap": ["Kalshi"], "recap_per_run": 1, "federal_register": []}}
+    state = {}
+    radar.check_courts(cfg, state, FakeHttp({"courtlistener": RECAP}), T)
+    docs = "".join(f"""<entry><title>People of the State of California v. KalshiEX LLC</title>
+<link href="https://www.courtlistener.com/docket/75545801/{n}/people-v-kalshiex/"/><published>2026-12-23T11:00:00Z</published>
+<summary>&lt;p&gt;&lt;/p&gt;&lt;br&gt; &lt;a href="/x"&gt;Order&lt;/a&gt;</summary></entry>""" for n in (14, 17, 18, 19))
+    out = radar.check_courts(cfg, state, FakeHttp({"courtlistener": RECAP.replace("</feed>", docs + "</feed>")}), T + dt.timedelta(minutes=5))
+    assert len(out) == 1 and "<" not in out[0].text and "/docket/75545801/people-v-kalshiex/" in out[0].text
+
+
+def test_dates_are_stored_in_utc():
+    assert radar.iso(radar.parse_any_date("2026-12-24T01:18:37+05:30")) == "2026-12-23T19:48:37Z"
+
+
+def test_muted_story_is_dropped_everywhere(monkeypatch):
+    monkeypatch.setattr(radar, "MUTE", ["agents of 1xbet arrested"])
+    s = story("n:993", "[en-US] 5 agents of 1xBet arrested; over one billion in betting transactions - TechPana (22 Dec 2026) https://news.google.com/rss/articles/x",
+              T, ai_score=100, ai_keep="urgent", urgent=True)
+    assert radar.junk(s)
+    assert CFG["digest"]["mute"] and "techpana.com" in CFG["news"]["relisters"]
+
+
+def test_a_verdict_about_another_item_is_refused(monkeypatch):
+    """23 Dec 2026: an obituary was stored with the summary and score of a wallet alert."""
+    assert not radar.verdict_fits("[en-US] William Kennedy, Albany bard who won a Pulitzer for 'Ironweed', dies at 98 - The Washington Post (22 Dec 2026) https://x.example/a",
+                                  "Pending USDT freeze on Tron submitted with 1 of 2 multisig signatures usdt tron freeze pending signature")
+    assert radar.verdict_fits("WALLET DRAIN: Roobet 3 (eth 0xa26148…b521) fell 68% in 24h", "Roobet hot wallet fell 68% in a day roobet hot wallet drain")
+    assert radar.verdict_fits("[th] ทลายเว็บพนันออนไลน์ จับ 11 คน", "Thai police dismantle gambling site, 11 arrested")
+
+    def swapped(url, body):   # an AI that answers every row with the verdict meant for the other one
+        rows = radar.re.findall(r"(?m)^(\d+)\. <(r[0-9a-f]{5})> (.*)$", body["messages"][0]["content"])
+        items = [{"id": int(n), "ref": ref, "keep": "urgent", "topic": "hack", "event": "money_lost", "subject": "big_brand", "scale": "normal",
+                  "novelty": "new", "line": "Pending USDT freeze on Tron with one multisig signature", "story": "usdt tron freeze pending"} for n, ref, _ in rows]
+        return Resp(data={"content": [{"type": "tool_use", "input": {"items": items}}], "stop_reason": "tool_use", "usage": {"input_tokens": 1, "output_tokens": 1}})
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    monkeypatch.setattr(radar, "DEADLINE", [radar.time.time() + 600])
+    it = {"check": "news", "key": "n:obit", "text": "[en-US] William Kennedy, Albany bard who won a Pulitzer, dies at 98 - The Washington Post (22 Dec 2026) https://x.example/a",
+          "level": "low", "urgent": False, "minor": False, "big": True}
+    radar.ai_review(CFG, FakeHttp({"api.anthropic.com": swapped}), [it], {})
+    assert "ai_keep" not in it and "facts" not in it and it.get("ai_pending") == 1
+
+
+def test_same_headline_and_place_conflicts():
+    h = radar.head_stems
+    fg = radar.head_stems("Swedish prosecutor opens investigation into rainbet")
+    assert radar.same_headline(h("[en-US] Swedish prosecutors open Rainbet casino investigation - grafa.com (23 Dec 2026) https://g.example/a"), fg)
+    assert radar.same_headline(h("[en-US] Swedish Prosecutors Target 'VPN-Friendly' Crypto Casino Rainbet - Decrypt (22 Dec 2026) https://d.example/a"), fg)
+    assert not radar.same_headline(h("[en-GB] Rainbet Faces Scrutiny Over Underage Gambling Concerns - Times Of Casino (23 Dec 2026) https://t.example/a"), fg)
+    lic = radar.head_stems("Stake secures licenses in serbia and paraguay")
+    assert not radar.same_headline(h("[pt-BR] Stake secures betting license in Brazil - Outlet (23 Dec 2026) https://o.example/a"), lic)
+    assert radar.same_headline(h("[en-US] 24 US States Sue CFTC to Block Prediction Market Rules - A (23 Dec 2026) https://a.example/1"),
+                               h("[en-PH] 24 States Sue CFTC Over Sports Prediction Market Rule - B (23 Dec 2026) https://b.example/2"))
+
+
+def test_news_already_on_fairgambling_is_not_news():
+    state = {"fg_index": {"recent": ["Swedish prosecutor opens investigation into rainbet", "Stake secures licenses in serbia and paraguay"]}}
+    late = story("n:1", "[en-US] Swedish prosecutors open Rainbet casino investigation - grafa.com (23 Dec 2026) https://g.example/a",
+                 T, ai_score=84, ai_keep="urgent", urgent=True, facts={"novelty": "new"}, pub_checked="2026-12-23T10:00:00Z")
+    step = story("n:2", "[en-US] Swedish prosecutors charge Rainbet executives after investigation - Outlet (23 Dec 2026) https://o.example/b",
+                 T, ai_score=90, ai_keep="urgent", urgent=True, facts={"novelty": "follow_up"}, pub_checked="2026-12-23T10:00:00Z")
+    radar.apply_caps(CFG, [late, step], state)
+    assert late["fg_dup"] and late["ai_score"] <= 30 and late["ai_keep"] == "report" and not radar.instant_worthy(CFG, late)
+    assert step["ai_score"] == 90 and "fg_dup" not in step      # a real new step still comes through
+
+
+def test_real_stories_are_remembered_longer_than_noise():
+    state = {"stories": [
+        story("n:keep", "[en-US] Curaçao revokes licence of Example Casino - A (10 Dec 2026) https://a.example/1", T - dt.timedelta(days=5), ai_score=80, ai_keep="update"),
+        story("n:noise", "[en-US] Ten Christmas slots to try - B (20 Dec 2026) https://b.example/2", T - dt.timedelta(days=3), ai_score=10, ai_keep="drop", minor=True),
+    ]}
+    for x in state["stories"]:
+        x["sig"] = sorted(radar.story_sig(x)[1])
+    radar.add_to_stories(state, [], T, keep_hours=14 * 24)
+    assert [s["key"] for s in state["stories"]] == ["n:keep"]
+    again = {"check": "news", "key": "n:late", "text": "[en-GB] Curaçao revokes the licence of Example Casino, regulator says - C (23 Dec 2026) https://c.example/3",
+             "level": "low", "urgent": False, "minor": False, "ai_keep": "update", "ai_score": 78, "facts": {"novelty": "new", "story": "curacao example licence pulled"}}
+    assert radar.add_to_stories(state, [again], T, keep_hours=14 * 24) == []      # a week later it is still the same story
+    assert state["stories"][0]["sources"] == 2

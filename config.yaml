@@ -34,7 +34,8 @@ digest:
   hours: [8, 12, 16, 20]     # local time (telegram.timezone)
   silent: false
   recent_hours: 48
-  keep_days: 7               # how long a story is remembered (dedupe + "earlier this week")
+  keep_days: 7               # how far back the digest's "earlier this week" section looks
+  memory_days: 14            # how long a real story is remembered, so a late re-report is recognised as old news
   max_recent: 8              # lines in LAST 48 HOURS
   max_week: 5                # lines in EARLIER THIS WEEK
   min_score: 40              # AI score needed to be listed at all
@@ -44,6 +45,10 @@ digest:
   lead_min_score: 70         # a new story scoring this or more goes out at once in a quiet "New lead" message
                              # (no sound, up to max_leads_per_day) instead of waiting for the digest. 0 = off
   max_leads_per_day: 12
+  # MUTE: a story you never want to see again. Any alert whose text contains one of these phrases
+  # (any case) is dropped everywhere: breaking, leads and digests.
+  mute: ["agents of 1xbet arrested", "1xbet agents arrested"]
+  onchain_instant_min_usd: 500000   # a suspect or parked wallet moving less than this never rings as BREAKING
   max_per_brand: 3           # lines one brand may take in a digest; further stories fold into "+N more on this"
   ai_max_tries: 3            # runs an item waits for a working AI check before the rule filter is used
   fg_pages: [https://www.fairgambling.com/news, https://www.fairgambling.com/spotlight]  # "✅ on FG" marks
@@ -254,6 +259,13 @@ news:
   date_check_min_score: 60
   date_max_age_days: 4
   date_checks_per_run: 16
+  # Outlets known to re-publish old articles with today's date: their items are always date-checked and
+  # held back when the date cannot be confirmed.
+  relisters: [techpana.com, techpana]
+  # Sites that mostly rewrite other outlets' stories days later. An item only they carry is listed in the
+  # digest at 65 or less and is never sent as a lead or as BREAKING. Add a site by its address or its name.
+  low_trust: [technosports.co.in, coinfomania.com, tronweekly.com, mexc.com, bitget.com, binance.com, cryptorank.io,
+              coinstats.app, medium.com, openpr.com, issuu.com, vocal.media, techbullion.com, analyticsinsight.net]
   date_unsure_max_score: 69   # a story whose date could not be confirmed is listed with a warning, never above this
   exclude_sources: [fairgambling]
   hot_words: [crypto, krypto, kripto, cripto, bitcoin, blockchain, token, คริปโต, 加密, 暗号, 코인, крипто, tether, usdt]
@@ -322,7 +334,7 @@ news:
     - {lang: bn, country: BD, words: [পুলিশ, গ্রেপ্তার, জুয়া], queries: ["অনলাইন জুয়া গ্রেপ্তার", "অনলাইন বেটিং চক্র"]}
     # --- countries with no edition of their own: English searches from the US edition
     - {lang: en-US, country: US, name: world, words: [police, arrested, raid, charged, seized, banned, blocked, licence],
-       queries: ["online betting arrested Nepal", "1xBet agents arrested", "online gambling arrested Bangladesh", "online betting app arrested Pakistan",
+       queries: ["online betting arrested Nepal", "online gambling arrested Bangladesh", "online betting app arrested Pakistan",
                  "online gambling raid Sri Lanka", "online gambling raid Cambodia", "scam compound online gambling Myanmar", "online gambling Laos raid",
                  "online casino Georgia regulation", "online casino Armenia ban", "online casino Kazakhstan arrested", "betting company Ghana Gaming Commission",
                  "betting company Uganda licence", "betting Tanzania Gaming Board", "online betting Ethiopia ban", "online gambling Zambia",
@@ -478,8 +490,7 @@ ai:
   model: claude-haiku-5-5
   max_items: 400    # judged per run, big names first; the rest wait for the next run
   batch_size: 25    # items per AI call (small batches never get cut off)
-  judge_minor: auto         # items the keyword filter doubts: auto = also shown to the AI while this month's spend
-                            # is below half of the budget so far (true = always, false = never)
+  judge_minor: false        # items the keyword filter calls off-beat are counted, not sent to the AI (true = send them too)
   minor_per_run: 60
   monthly_budget_usd: 15    # past this: only big names are judged. Past 1.3x: the AI pauses until next month
   price_in: 0.10            # USD per million tokens, Claude Haiku 5.5 (platform.claude.com/docs pricing)
