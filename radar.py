@@ -5373,7 +5373,7 @@ def deliver(cfg, state, http, alerts, t, dry):
                 hold.append(it)
     state["ai_queue"] = hold[-400:]
     ready = [it for it in batch if it not in hold]
-    state["inbox"] = (state.get("inbox", []) + ready)[-tcfg.get("inbox_size", 5000):]
+    state.pop("inbox", None)  # an old copy of every item, never read again: 3 MB less to save each cycle
     new_stories = add_to_stories(state, ready, t, keep_hours=max(dcfg.get("memory_days", 14), dcfg.get("keep_days", 7)) * 24,
                                  low_cap=(cfg.get("news", {}) or {}).get("low_trust_max_score", 65))
     out = []  # (text, kind, silent)
