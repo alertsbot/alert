@@ -75,6 +75,8 @@ jobs:
         run: python radar.py --selftest
       - name: Support dump
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.dump }}
+        env:
+          RADAR_PREVIEW: ${{ inputs.digest && '1' || '' }}   # with "digest" ticked: also what the next digest would say (nothing is sent)
         run: python dump.py
       - name: Run radar
         if: ${{ !(github.event_name == 'workflow_dispatch' && (inputs.selftest || inputs.probe || inputs.dump)) }}

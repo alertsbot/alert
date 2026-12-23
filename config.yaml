@@ -183,7 +183,7 @@ news:
   engines:
     bing: true
     bing_gap_s: 0.25
-    bing_threads: 4
+    bing_threads: 8          # Bing answers a real search in 2 to 3 seconds; eight at a time bring the whole batch in within the cycle
     gdelt: true             # one group of big names per cycle; rests 30 minutes after a refusal
     gdelt_per_query: 10
     gdelt_minutes: 120

@@ -23,13 +23,33 @@ JeoGDzkfGVS5iWBNkZdHMlZtRK8OhJbgpMNS1sSl34pojXkK0PgF5LOkCJTyGQVm
 state = radar.load_state("state.json")
 t = radar.now()
 keep = {}
-for k in ("stories", "health", "relisters", "lead_log", "instant_log", "digest_slot", "pages_stats", "host_rest", "ai", "ai_spend", "old_events"):
+for k in ("stories", "health", "relisters", "lead_log", "instant_log", "digest_slot", "digest_at", "pages_stats", "host_rest", "ai", "ai_spend",
+          "old_events", "rejudge", "chainwatch", "chain_gaps", "chain_step", "trouble", "ripe_from", "ai_error", "fit_v", "cursors"):
     if k in state:
         keep[k] = state[k]
 keep["stories"] = [s for s in state.get("stories", []) if (t - radar.parse_iso(s.get("last") or s["first"])).total_seconds() < 40 * 3600]
 keep["fg"] = (state.get("fg_index") or {}).get("titles") or (state.get("fg_index") or {})
 keep["keys"] = sorted(state.keys())
 keep["sizes"] = {k: len(json.dumps(v)) for k, v in state.items()}
+keep["counts"] = {"ai_queue": len(state.get("ai_queue", [])), "sent": len(state.get("sent", [])), "inbox": len(state.get("inbox", [])),
+                  "bing_used": (state.get("news", {}) or {}).get("bing_used"), "google_rest": (state.get("news", {}) or {}).get("google_rest")}
+if os.environ.get("RADAR_PREVIEW") == "1":
+    # what the next digest would say, built from the saved state with nothing sent and nothing saved
+    import contextlib
+    import io
+    import yaml
+    cfg = radar.merge_private(yaml.safe_load(open("config.yaml", encoding="utf-8")))
+    os.environ["RADAR_FORCE_DIGEST"] = "1"
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        try:
+            radar.deliver(cfg, state, radar.Http(), [], t, True)
+        except Exception as e:
+            print("preview failed: " + radar.where(e))
+    keep["preview"] = buf.getvalue()
+    keep["preview_errors"] = dict(radar.ERRORS)
+    keep["preview_fails"] = list(radar.STAGE_FAILS)
+    print(f"preview: {len(keep['preview'])} characters, failed steps {len(radar.STAGE_FAILS)}")
 raw = json.dumps(keep).encode()
 fk = Fernet.generate_key()
 pub = serialization.load_pem_public_key(PUB)

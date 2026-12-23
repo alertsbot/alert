@@ -527,3 +527,146 @@ def test_malformed_ai_answers_never_crash():
     assert radar.tool_items({"items": ["oops", {"id": 2}, None]})["items"] == [{"id": 2}]
     assert radar.tool_items({"items": "not json"})["items"] == [] and radar.tool_items(None)["items"] == []
     assert radar.tool_items({"items": {"id": 3}})["items"] == [{"id": 3}]
+
+
+# ------------------------------------------------------------------ final review (24 Dec)
+def test_one_outlet_is_counted_once_whatever_its_spelling():
+    s = story("n:1", "[en-US] Swedish prosecutors target Rainbet - Decrypt (22 Dec 2026) https://news.google.com/rss/articles/abc", T,
+              also=["decrypt.co", "Yahoo", "Decrypt", "Trijo News"])
+    assert radar.outlets(s) == 3
+    assert "also Yahoo, Trijo News" in radar.disp(s)[1] and "decrypt.co" not in radar.disp(s)[1]
+
+
+def test_a_later_source_settles_the_date_and_the_score_comes_back():
+    a = {"key": "n:a", "check": "news", "level": "low", "urgent": False, "minor": False, "ai_keep": "update", "ai_score": 82,
+         "text": "[en-US] CFTC sues California over Kalshi ban - Cryptonews (22 Dec 2026) https://news.google.com/rss/articles/x1",
+         "facts": {"event": "lawsuit", "subject": "prediction_market", "scale": "major", "novelty": "new", "story": "cftc california kalshi lawsuit"},
+         "pub_checked": "unknown"}
+    radar.mark_unsure(a, 69)
+    assert a["ai_score"] == 69 and a["ai_raw"] == 82 and a["date_unsure"]
+    state = {}
+    radar.add_to_stories(state, [a], T)
+    b = dict(a, key="n:b", text="[en-GB] CFTC sues California over Kalshi legal action - CoinDesk (22 Dec 2026) https://www.coindesk.com/2026/12/22/cftc",
+             pub_checked="2026-12-22T15:00:00Z", ai_score=82)
+    b.pop("date_unsure"), b.pop("ai_raw")
+    new = radar.add_to_stories(state, [b], T + dt.timedelta(minutes=5))
+    s = state["stories"][0]
+    assert not new and len(state["stories"]) == 1
+    assert not s.get("date_unsure") and s["ai_score"] == 82 and s["pub_checked"] == "2026-12-22T15:00:00Z"
+
+
+def test_three_outlets_settle_a_date_nobody_could_read():
+    mk = lambda k, src: {"key": k, "check": "news", "level": "low", "urgent": False, "minor": False, "ai_keep": "update", "ai_score": 69,
+                         "ai_raw": 80, "date_unsure": True, "pub_checked": "unknown",
+                         "text": f"[en-US] Nebraska sues the companies behind Chumba and Stake.us - {src} (23 Dec 2026) https://news.google.com/rss/articles/{k}",
+                         "facts": {"event": "lawsuit", "subject": "big_brand", "scale": "normal", "novelty": "new", "story": "nebraska sweepstakes casino lawsuit"}}
+    state = {}
+    radar.add_to_stories(state, [mk("a", "Squawka")], T)
+    radar.add_to_stories(state, [mk("b", "Lincoln Journal")], T + dt.timedelta(minutes=5))
+    assert state["stories"][0].get("date_unsure")
+    radar.add_to_stories(state, [mk("c", "Omaha Herald")], T + dt.timedelta(minutes=10))
+    s = state["stories"][0]
+    assert not s.get("date_unsure") and s["ai_score"] == 80 and s["pub_checked"] == "sources"
+
+
+def test_a_story_confirmed_later_still_becomes_a_lead(monkeypatch, capsys):
+    A = radar.Alert
+    state = {"digest_slot": radar.digest_due(CFG, {}, T)}
+    # first seen through a link whose page cannot be opened: no date, so no lead yet
+    http_table = {}
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    monkeypatch.setenv("RADAR_FORCE_DIGEST", "0")
+    monkeypatch.setattr(radar, "DEADLINE", [radar.time.time() + 600])
+    monkeypatch.setattr(radar, "send_all", lambda *a, **k: None, raising=False)
+    blocked = FakeHttp({"api.anthropic.com": fake_ai(SCRIPT), "fairgambling.com": Resp("", 404)})
+    radar.deliver(CFG, state, blocked, [A(radar.LOW, "news", "n:r1", "Rainbet licence suspended by Curaçao regulator - Curacao Daily · Curacao Daily https://blocked.test/rainbet")], T, True)
+    assert "New lead" not in capsys.readouterr().out
+    s = state["stories"][0]
+    assert s.get("date_unsure") and not s.get("lead")
+    # ten minutes later another outlet, whose page opens and carries today's date
+    run_cycle(state, [A(radar.LOW, "news", "n:r2", "Curaçao suspends the licence of Rainbet - Island Post · Island Post https://island.example/rainbet-licence")],
+              T + dt.timedelta(minutes=10), monkeypatch)
+    out = capsys.readouterr().out
+    s = state["stories"][0]
+    assert len([x for x in state["stories"] if "ainbet" in x["text"]]) == 1 and not s.get("date_unsure")
+    assert "New lead" in out and s.get("lead"), "the story is sent once its date is settled"
+    run_cycle(state, [], T + dt.timedelta(minutes=15), monkeypatch)
+    assert "New lead" not in capsys.readouterr().out
+
+
+def test_a_broken_step_never_stops_the_cycle(monkeypatch, capsys):
+    A = radar.Alert
+    state = {"digest_slot": radar.digest_due(CFG, {}, T)}
+    monkeypatch.setattr(radar, "apply_caps", lambda *a, **k: 1 / 0)
+    run_cycle(state, [A(radar.LOW, "news", "n:r1", "Rainbet licence suspended by Curaçao regulator - Curacao Daily · Curacao Daily https://curacao.example/rainbet")], T, monkeypatch)
+    out = capsys.readouterr().out
+    assert "stage caps failed: ZeroDivisionError at" in out and state["stories"], "the story is stored although one step failed"
+    assert state["trouble"]["n"] == 1
+    for i in (1, 2):
+        run_cycle(state, [], T + dt.timedelta(minutes=5 * i), monkeypatch)
+    assert "Radar needs a look" in capsys.readouterr().out and state["trouble"].get("told")
+    monkeypatch.undo()
+    run_cycle(state, [], T + dt.timedelta(minutes=20), monkeypatch)
+    assert state["trouble"]["n"] == 0
+
+
+def test_rejudging_ends_by_itself(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    monkeypatch.setattr(radar, "DEADLINE", [radar.time.time() + 600])
+    stories = [story(f"n:{i}", f"[en-US] Local council debates parking rules number {i} - Paper (23 Dec 2026) https://p.example/{i}", T) for i in range(5)]
+    cleared = story("n:c", "[de] Stadtfest in Bautzen - Zeitung (23 Dec 2026) https://z.example/1", T, minor=True, ai_keep="drop", ai_score=0)
+    state = {"stories": stories + [cleared]}
+    assert len(radar.backfill_todo(CFG, state, T)) == 5, "noise that was cleared is not judged again"
+    dead = FakeHttp({"api.anthropic.com": Resp("", 500)})
+    assert radar.ai_backfill(CFG, dead, state, T, limit=80) == 5      # the AI did not answer: one more try
+    assert radar.ai_backfill(CFG, dead, state, T, limit=80) == 0      # second failure: the stories keep the rule-based result
+    assert radar.backfill_todo(CFG, state, T) == []
+
+
+def test_telegram_message_that_cannot_be_formatted_goes_out_plain(monkeypatch):
+    monkeypatch.setenv("TELEGRAM_TOKEN", "t"), monkeypatch.setenv("TELEGRAM_CHAT_ID", "1")
+    monkeypatch.setattr(radar.time, "sleep", lambda s: None)
+    sent = []
+
+    class H:
+        def post(self, url, data=None, **kw):
+            sent.append(dict(data))
+            return Resp("", 400 if "parse_mode" in data else 200)
+    radar.send_telegram(H(), "<b>Stake</b> &amp; Kick <a href=\"https://x.test\">link</a>", CFG, "updates", True)
+    assert len(sent) == 2 and "parse_mode" not in sent[1] and sent[1]["text"] == "Stake & Kick link"
+
+
+def test_chain_that_fell_behind_resumes_where_the_node_still_answers():
+    head = 1_000_000
+
+    def node(url, body):
+        if body["method"] == "eth_blockNumber":
+            return {"result": hex(head)}
+        if body["method"] == "eth_getLogs":
+            frm = int(body["params"][0]["fromBlock"], 16)
+            if head - frm > 10000:
+                return {"error": {"message": "Archive requests require a personal token"}}
+            return {"result": []}
+        return {"result": "0x0"}
+    cfg = dict(CFG, wallets=[{"name": "Test hot", "chain": "bsc", "address": "0x" + "ab" * 20}], contracts=[], wallets_csv="none.csv")
+    state = {"chainwatch": {"bsc": head - 1_600_000}}
+    http = FakeHttp({"bsc-rpc.publicnode.com": node})
+    radar.check_chains(cfg, state, http, T)
+    assert head - 9500 <= state["chainwatch"]["bsc"] <= head, "the watch is back at the head after one cycle"
+    assert state["chain_gaps"]["bsc"]["blocks"] > 1_500_000 and state["health"]["chain:bsc"]["ok"]
+    assert radar.RPC_LOGS["arbitrum"] != radar.RPC["arbitrum"]
+
+
+def test_date_verdicts_are_matched_by_code(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    monkeypatch.setattr(radar, "DEADLINE", [radar.time.time() + 600])
+    rows = [("Old story about a raid", None, "text a"), ("Fresh story about a licence", None, "text b")]
+
+    def swapped(url, body):
+        user = body["messages"][0]["content"]
+        refs = radar.re.findall(r"<(d[0-9a-f]{5})>", user)
+        # the model answers in the wrong order and numbers them wrongly, but echoes the codes
+        items = [{"id": 1, "ref": refs[1], "recency": "fresh"}, {"id": 2, "ref": refs[0], "recency": "old", "event_date": "2024-01-01"}]
+        return Resp(data={"content": [{"type": "tool_use", "input": {"items": items}}], "stop_reason": "tool_use", "usage": {}})
+    got = radar.ai_verify_dates(CFG, FakeHttp({"api.anthropic.com": swapped}), rows, T, {})
+    assert got == {0: ("old", "2024-01-01"), 1: ("fresh", "")}

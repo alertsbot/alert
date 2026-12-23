@@ -261,6 +261,15 @@ class Alert:
 
 QUIET = os.environ.get("RADAR_QUIET") == "1"
 DEADLINE = [time.time() + float(os.environ.get("RADAR_DEADLINE_S", "250"))]  # no new AI calls after this
+HARD_STOP = [time.time() + float(os.environ.get("RADAR_KILL_S", "272"))]  # the job stops the cycle soon after this
+
+
+def time_left(most):
+    """Seconds a network call may still take so the cycle ends, and saves, before the job stops it."""
+    left = HARD_STOP[0] - time.time() - 10
+    if left < 5:
+        raise TimeoutError("cycle out of time")
+    return min(most, left)
 ERRORS = {}
 
 
@@ -486,7 +495,7 @@ NATIVE_IS_ETH = {"eth", "arbitrum", "base", "optimism"}
 BALANCE_OF = "0x70a08231"
 RPC_BATCH = {"etherlink": 5}  # chain -> requests per batch, lowered when a node answers 413
 RPC_ALT = {"arbitrum": "https://arb1.arbitrum.io/rpc", "base": "https://mainnet.base.org", "optimism": "https://mainnet.optimism.io",
-           "polygon": "https://polygon-rpc.com", "bsc": "https://bsc-dataseed.binance.org"}  # second node when the first one throttles
+           "bsc": "https://bsc-dataseed.bnbchain.org"}  # second node when the first one throttles
 
 
 def wallets_usd_rpc(http, chain, addresses, eth_usd):
@@ -1342,7 +1351,7 @@ def check_news(cfg, state, http, t, budget=None):
     # ---- Bing: top names one by one (every cycle), then the rotation
     ecfg = ncfg.get("engines", {}) or {}
     solo = [(e, f'"{n}"' if " " in n or "." in n else n, "big") for n in ncfg.get("solo_names", []) for e in dict.fromkeys((us, gb))]
-    bing_batch = []
+    bing_batch, bing_rot = [], 0
     # Bing allows one server roughly 1,400 searches before it starts refusing. Every job runs on a new
     # server, so the count and any rest start again with each job; near the limit only the top names run.
     job_id = os.environ.get("GITHUB_RUN_ID", "local")
@@ -1354,14 +1363,18 @@ def check_news(cfg, state, http, t, budget=None):
         bing_batch = solo + [(us, q, "brand") for q in ncfg.get("priority", [])]
         room = ncfg.get("bing_per_job", 1150) - used["n"] - len(bing_batch)
         if room > 0:
-            bing_batch += rotate(big_core + rotation, cursors, "news_bing", min(room, ncfg.get("bing_per_run", 110)))
+            rot = rotate(big_core + rotation, cursors, "news_bing", min(room, ncfg.get("bing_per_run", 110)))
+            bing_rot = len(rot)
+            bing_batch += rot
     fails = [0]
     gap = ecfg.get("bing_gap_s", 0.25)
+
+    SKIP = object()  # out of time this cycle: not a failure, the search comes round again
 
     def run_bing(job):
         e, q, kind = job
         if fails[0] >= 6 or (budget and not budget.ok(14)):
-            return job, None
+            return job, SKIP
         time.sleep(gap)
         try:
             return job, bing_news(http, q, bing_market(eds[e]))
@@ -1370,35 +1383,54 @@ def check_news(cfg, state, http, t, budget=None):
             log(f"bing: {ex}")
             return job, None
 
-    with ThreadPoolExecutor(2) as pool:
-        extra = pool.submit(extra_engines, cfg, http, state, eds, budget)
-        with ThreadPoolExecutor(ecfg.get("bing_threads", 4)) as ex:
-            for job, items in ex.map(run_bing, bing_batch):
-                if items is None:
-                    stats["bing_fail"] += 1
-                    continue
-                stats["bing"] += 1
-                results.append((job, items))
-        # ---- Google: a small paced share, one connection (plus one per proxy)
-        lanes = Lanes(ncfg.get("google_gap_s", 5), ncfg.get("google_rest_s", 900))
-        g_batch = []
-        if not (st.get("google_rest") and t < parse_iso(st["google_rest"])):
-            g_batch = rotate(big_core + rotation, cursors, "news_google", ncfg.get("google_per_run", 10) * len(lanes.lanes))
-        for n, job in enumerate(g_batch):
+    # ---- Google: a small paced share, one connection (plus one per proxy), alongside Bing
+    lanes = Lanes(ncfg.get("google_gap_s", 5), ncfg.get("google_rest_s", 900))
+    g_all = big_core + rotation
+    g_batch = []
+    if not (st.get("google_rest") and t < parse_iso(st["google_rest"])):
+        g_batch = rotate(g_all, cursors, "news_google", ncfg.get("google_per_run", 10) * len(lanes.lanes))
+
+    def run_google():
+        got, limited, done = [], False, 0
+        for job in g_batch:
             if budget and not budget.ok(TIMEOUT + 6):
-                cursors["news_google"] = (cursors.get("news_google", 0) - (len(g_batch) - n)) % max(1, len(big_core + rotation))
                 break
             e, q, kind = job
             try:
-                results.append((job, gnews(http, q, eds[e]["lang"], eds[e]["country"], eds[e].get("ceid"), lanes)))
-                stats["google"] += 1
+                got.append((job, gnews(http, q, eds[e]["lang"], eds[e]["country"], eds[e].get("ceid"), lanes)))
             except Exception as ex:
                 if "rate limited" in str(ex):
-                    st["google_rest"] = iso(t + dt.timedelta(seconds=ncfg.get("google_rest_s", 900)))
-                    cursors["news_google"] = (cursors.get("news_google", 0) - (len(g_batch) - n)) % max(1, len(big_core + rotation))
-                    log("newslimit: google rate limited")
+                    limited = True
                     break
                 log(f"news {eds[e]['lang']}: {ex}")
+            done += 1
+        return got, limited, done
+
+    with ThreadPoolExecutor(2) as pool:
+        extra = pool.submit(extra_engines, cfg, http, state, eds, budget)
+        goog = pool.submit(run_google)
+        skipped = 0
+        with ThreadPoolExecutor(ecfg.get("bing_threads", 8)) as ex:
+            for job, items in ex.map(run_bing, bing_batch):
+                if items is SKIP:
+                    skipped += 1
+                elif items is None:
+                    stats["bing_fail"] += 1
+                else:
+                    stats["bing"] += 1
+                    results.append((job, items))
+        try:
+            g_got, g_limited, g_done = goog.result()
+        except Exception as ex2:
+            log(f"news google: {type(ex2).__name__}")
+            g_got, g_limited, g_done = [], False, len(g_batch)
+        results += g_got
+        stats["google"] = len(g_got)
+        if g_done < len(g_batch):  # the searches not reached go first next cycle
+            cursors["news_google"] = (cursors.get("news_google", 0) - (len(g_batch) - g_done)) % max(1, len(g_all))
+        if g_limited:
+            st["google_rest"] = iso(t + dt.timedelta(seconds=ncfg.get("google_rest_s", 900)))
+            log("newslimit: google rate limited")
         try:
             more = extra.result()
         except Exception as ex2:
@@ -1406,11 +1438,14 @@ def check_news(cfg, state, http, t, budget=None):
             more = []
     if fails[0] >= 6:
         st["bing_rest"] = iso(t + dt.timedelta(minutes=15))
+    if skipped and bing_rot:
+        # the rotation's tail did not run: step the cursor back so those searches lead the next cycle
+        cursors["news_bing"] = (cursors.get("news_bing", 0) - min(skipped, bing_rot)) % max(1, len(big_core + rotation))
     used["n"] += stats["bing"] + stats["bing_fail"]
     st["bing_used"] = used
     results += more
-    print(f"news searches: bing {stats['bing']} of {len(bing_batch)} ({stats['bing_fail']} failed), google {stats['google']} of {len(g_batch)}, "
-          f"other engines {sum(len(i) for _, i in more)} items, rotation {len(rotation)}")
+    print(f"news searches: bing {stats['bing']} of {len(bing_batch)} ({stats['bing_fail']} failed, {skipped} left for the next cycle), "
+          f"google {stats['google']} of {len(g_batch)}, other engines {sum(len(i) for _, i in more)} items, rotation {len(rotation)}")
     if bing_batch and not stats["bing"] and not stats["google"]:
         raise RuntimeError("no news search engine answered")
     alerts = []
@@ -1811,8 +1846,15 @@ EXPLORER = {"eth": "https://etherscan.io", "polygon": "https://polygonscan.com",
             "etherlink": "https://explorer.etherlink.com"}
 
 
+# Where the free node refuses log searches outright, the chain's own public node is asked instead.
+RPC_LOGS = {"arbitrum": "https://arb1.arbitrum.io/rpc"}
+# The free nodes only search the latest ~10,000 blocks for logs (older ones need a paid key).
+CHAIN_WINDOW = {"eth": 9500, "bsc": 9500, "optimism": 9500}
+
+
 def rpc(http, chain, method, params):
-    r = http.post(RPC[chain], json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, timeout=12)
+    url = RPC_LOGS.get(chain, RPC[chain]) if method == "eth_getLogs" else RPC[chain]
+    r = http.post(url, json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, timeout=12)
     j = r.json()
     if "error" in j:
         raise RuntimeError(f"{chain} {method}: {j['error'].get('message', j['error'])}")
@@ -1925,6 +1967,9 @@ def deposit_drops(cfg, state, watched, t):
     return out
 
 
+CHAIN_STEP = {"etherlink": 500}  # blocks per log request where the node allows fewer than 2,000
+
+
 def check_chains(cfg, state, http, t, budget=None, base_dir="."):
     """Per chain, new blocks since last run:
     - big stablecoin/WETH outflows from any watched wallet; HIGH when the receiver
@@ -1945,6 +1990,8 @@ def check_chains(cfg, state, http, t, budget=None, base_dir="."):
     moves = []
     hist_all = state.setdefault("outhist", {})
     chains = [c for c in RPC if c in watched or c in contracts]
+    steps = state.setdefault("chain_step", {})  # blocks per log request, per chain (some nodes allow fewer)
+    max_run = ccfg.get("max_blocks_per_run", 20000)
 
     def one(chain):
         nonlocal ethp
@@ -1953,23 +2000,35 @@ def check_chains(cfg, state, http, t, budget=None, base_dir="."):
             head = int(rpc(http, chain, "eth_blockNumber", []), 16)
         except Exception as e:
             log(f"chain {chain}: {e}")
+            record_health(state, f"chain:{chain}", False, t)
             return out
         cur = st.get(chain)
         if cur is None:
             st[chain] = head
             return out
-        frm, to = cur + 1, min(head, cur + ccfg.get("max_blocks_per_run", 20000))
+        window = min(max_run, CHAIN_WINDOW.get(chain, max_run))
+        if head - cur > window:
+            # Too far behind (the radar was off, or the node refused for a while). Free nodes only serve
+            # recent blocks, so an older gap can never be read: the watch resumes at the oldest block that
+            # can still be read, instead of asking for the same old blocks, and failing, forever.
+            state.setdefault("chain_gaps", {})[chain] = {"blocks": head - cur - (window - 500), "at": iso(t)}
+            cur = st[chain] = head - (window - 500)
+        frm, to = cur + 1, min(head, cur + max_run)
         if frm > to:
+            record_health(state, f"chain:{chain}", True, t)
             return out
+        step = int(steps.get(chain, CHAIN_STEP.get(chain, 2000)))
+        whole = True  # False when the time ran out part-way: the same blocks are read again next cycle
         try:
             # 1. outflows from watched wallets, major tokens, wallets OR-ed in chunks
             addrs = list(watched.get(chain, {}))
             toks = list(MAJOR.get(chain, {}))
             for i in range(0, len(addrs), 100):
                 if budget and not budget.ok(4):
+                    whole = False
                     break
                 part = addrs[i:i + 100]
-                for l in scan_logs(http, chain, frm, to, toks, [TOPIC["Transfer"], [pad(a) for a in part]]):
+                for l in scan_logs(http, chain, frm, to, toks, [TOPIC["Transfer"], [pad(a) for a in part]], step):
                     sym, dec, px = MAJOR[chain][l["address"].lower()]
                     if px is None:
                         if ethp is None:
@@ -2030,9 +2089,10 @@ def check_chains(cfg, state, http, t, budget=None, base_dir="."):
             day = f"{t:%Y-%m-%d}"
             for i in range(0, len(hot), 100):
                 if budget and not budget.ok(4):
+                    whole = False
                     break
                 part = hot[i:i + 100]
-                for l in scan_logs(http, chain, frm, to, toks, [TOPIC["Transfer"], None, [pad(a) for a in part]]):
+                for l in scan_logs(http, chain, frm, to, toks, [TOPIC["Transfer"], None, [pad(a) for a in part]], step):
                     if len(l.get("topics", [])) < 3:
                         continue
                     dst = unpad(l["topics"][2])
@@ -2048,14 +2108,15 @@ def check_chains(cfg, state, http, t, budget=None, base_dir="."):
             # 2 + 3. watched contracts
             for c in contracts.get(chain, []):
                 if budget and not budget.ok(4):
+                    whole = False
                     break
                 a = c["address"].lower()
-                for l in scan_logs(http, chain, frm, to, a, [list(ADMIN_TOPICS)]):
+                for l in scan_logs(http, chain, frm, to, a, [list(ADMIN_TOPICS)], step):
                     ev = ADMIN_TOPICS.get(l["topics"][0], "admin event")
                     out.append(Alert(HIGH, "chain", f"adm:{l['transactionHash']}:{l['logIndex']}",
                         f"CONTRACT {ev.upper()}: {c['name']} ({chain} {a[:10]}…) {EXPLORER[chain]}/tx/{l['transactionHash']}"))
                 toks = list({x.lower() for x in c.get("tokens", [])} | set(MAJOR.get(chain, {})))
-                for l in scan_logs(http, chain, frm, to, toks, [TOPIC["Transfer"], pad(a)]):
+                for l in scan_logs(http, chain, frm, to, toks, [TOPIC["Transfer"], pad(a)], step):
                     amt = int(l["data"], 16)
                     try:
                         bal = int(rpc(http, chain, "eth_call", [{"to": l["address"], "data": "0x70a08231" + pad(a)[2:]}, "latest"]), 16)
@@ -2067,9 +2128,19 @@ def check_chains(cfg, state, http, t, budget=None, base_dir="."):
                         out.append(Alert(HIGH, "chain", f"drain:{l['transactionHash']}:{l['logIndex']}",
                             f"CONTRACT DRAINED: {c['name']} sent {share:.0%} of its {sym} balance to {unpad(l['topics'][2])} "
                             f"on {chain}. {EXPLORER[chain]}/tx/{l['transactionHash']}"))
-            st[chain] = to
+            if whole:
+                st[chain] = to
+            record_health(state, f"chain:{chain}", True, t)
         except Exception as e:
             log(f"chain {chain}: {e}")  # cursor not moved: retried next run
+            record_health(state, f"chain:{chain}", False, t)
+            msg = str(e).lower()
+            if "archive" in msg or "pruned" in msg or "missing trie" in msg or "header not found" in msg:
+                # the node no longer serves the blocks the cursor points at: resume near the head
+                state.setdefault("chain_gaps", {})[chain] = {"blocks": head - cur, "at": iso(t)}
+                st[chain] = max(cur, head - 300)
+            elif any(w in msg for w in ("too large", "block range", "limit", "more than", "exceed", "timeout", "timed out")):
+                steps[chain] = max(50, step // 2)  # smaller requests from the next cycle on
         return out
 
     with ThreadPoolExecutor(len(chains) or 1) as ex:
@@ -2571,8 +2642,9 @@ def check_x(cfg, state, http, t, budget=None):
 
 # ---------------------------------------------------------------- health
 def record_health(state, name, ok, t):
-    h = state.setdefault("health", {})
-    rec = h.setdefault(name, {})
+    with LOCK:
+        rec = state.setdefault("health", {}).setdefault(name, {})
+    rec.setdefault("first", iso(t))
     if ok:
         rec["ok"] = iso(t)
     else:
@@ -2594,8 +2666,13 @@ def health_lines(state, t):
     out = []
     for name, rec in sorted(state.get("health", {}).items()):
         ok = rec.get("ok")
-        if not ok or t - parse_iso(ok) > dt.timedelta(hours=6):
+        last = max(x for x in (ok, rec.get("fail"), rec.get("first")) if x) if (ok or rec.get("fail") or rec.get("first")) else None
+        if last and t - parse_iso(last) > dt.timedelta(hours=24):
+            continue  # a source that is no longer run at all (renamed or removed): not a warning for ever
+        if (ok and t - parse_iso(ok) > dt.timedelta(hours=6)) or (not ok and t - parse_iso(rec.get("first") or rec.get("fail") or iso(t)) > dt.timedelta(hours=6)):
             label, why = HEALTH_NAMES.get(name, (name, ""))
+            if name.startswith("chain:"):
+                label, why = f"Chain watcher ({name[6:]})", "its public node is not answering"
             since = f"since {parse_iso(ok):%d %b %H:%M} UTC" if ok else "so far"
             out.append(f"{label}: nothing read {since}" + (f" ({why})" if why else ""))
     return out
@@ -2938,7 +3015,7 @@ def event_twin(stories, it, t, days=10):
     return None
 
 
-def add_to_stories(state, items, t, keep_hours=48):
+def add_to_stories(state, items, t, keep_hours=48, low_cap=65):
     """Returns the items that start a new story; others are counted as extra sources."""
     def kept(x):
         age = t - parse_iso(x["last"])
@@ -2964,11 +3041,22 @@ def add_to_stories(state, items, t, keep_hours=48):
             src = news_parts(it["text"])[1].split(" · ")[0] if sig[0] == "news" else ""
             if src and src not in match.setdefault("also", []):
                 match["also"].append(src)
+            if match["check"] in ("news", "outlets") and not match.get("old_article") and not it.get("old_article"):
+                # a later source can settle what the first one left open: a confirmed date, or a proper
+                # outlet behind a story first seen on a site that rewrites others
+                clean = not (it.get("low_trust") or it.get("analysis") or it.get("fg_dup") or it.get("date_unsure"))
+                if match.get("low_trust") and clean and it.get("ai_keep") in ("urgent", "update"):
+                    match.pop("low_trust")
+                    match["ai_score"] = max(match.get("ai_score") or 0, it.get("ai_score") or 0)
+                    match["upgraded"] = iso(t)
+                if not date_settled(match) and (it.get("pub_checked") not in (None, "skipped", "unknown", "sources") or outlets(match) >= 3):
+                    date_confirm(match, it["pub_checked"] if date_settled(it) else "sources", low_cap)
+                    match["upgraded"] = iso(t)
             continue
         st = {"check": sig[0], "sig": sorted(sig[1]), "text": it["text"], "key": it["key"], "urgent": it["urgent"], "minor": it.get("minor", False),
               "level": it["level"], "first": iso(t), "last": iso(t), "sources": 1}
         for f in ("line", "ai_keep", "ai_score", "why", "also", "topic", "summary", "details", "foreign", "ai_failed", "rubric", "facts",
-                  "pub_checked", "old_article", "date_unsure", "early", "origin", "analysis", "low_trust", "fg_dup"):
+                  "pub_checked", "old_article", "date_unsure", "early", "origin", "analysis", "low_trust", "fg_dup", "ai_raw", "pub_url"):
             if it.get(f) is not None:
                 st[f] = it[f]
         stories.append(st)
@@ -3188,6 +3276,28 @@ def cut(text, limit):
     return text if len(text) <= limit else text[:limit - 1].rsplit(" ", 1)[0].rstrip(",;:") + "…"
 
 
+def src_norm(name):
+    """One spelling per outlet: "Decrypt", "decrypt.co" and "www.decrypt.co" are the same source."""
+    n = re.sub(r"^(https?://)?(www\.)?", "", (name or "").strip().lower())
+    n = re.sub(r"\.(com|co|org|net|io|news|info|tv|me|uk|us|ca|au|in|de|fr|es|it|br|ru|tr|th|id|jp|kr)(\.[a-z]{2})?$", "", n)
+    return re.sub(r"[^a-z0-9]+", "", n)
+
+
+def outlets(s):
+    """How many different outlets carry this story (the one shown plus the ones merged into it)."""
+    if s.get("check") not in ("news", "outlets"):
+        return 1
+    head, meta, link = news_parts(s["text"])
+    names = {src_norm(meta.split(" · ")[0])} if meta else set()
+    if link and "news.google.com" not in link and "bing.com" not in link:
+        names.add(src_norm(norm_domain(link)))
+    main = set(names)
+    for a in s.get("also", []) or []:
+        names.add(src_norm(a))
+    names.discard("")
+    return max(1, len(names) - (len(main - {""}) - 1 if len(main - {""}) > 1 else 0))
+
+
 def disp(s, limit=130):
     """(headline, small grey line, link) for any story, in plain English."""
     if GROUP.get(s["check"], s["check"]) in ("news", "forum") or s["check"] == "news":
@@ -3196,7 +3306,12 @@ def disp(s, limit=130):
             head = s["line"]
         meta = re.sub(r"(^|\s*·\s*)(" + "|".join(set(LANG_NAMES.values())) + r")\b", "", meta).strip(" ·")  # no language labels
         meta = " · ".join(p for p in meta.split(" · ") if p and not NON_LATIN.search(p))  # no unreadable source names
-        also = [a for a in s.get("also", []) if not NON_LATIN.search(a)]
+        mine = {src_norm(x) for x in meta.split(" · ")[:1]} | ({src_norm(norm_domain(link))} if link else set())
+        also, had = [], set(mine)
+        for a in s.get("also", []):
+            if not NON_LATIN.search(a) and src_norm(a) and src_norm(a) not in had:
+                had.add(src_norm(a))
+                also.append(a)
         if also:
             meta = (meta + " · " if meta else "") + "also " + ", ".join(also[:3])
         return cut(head, limit), meta, link
@@ -3721,7 +3836,7 @@ def ai_call_tool(http, key, acfg, system, user, tool, max_tokens=None):
     body = {"model": acfg.get("model", "claude-haiku-5-5"), "max_tokens": max_tokens or acfg.get("max_tokens", 8000),
             "system": _system(system), "messages": [{"role": "user", "content": user}],
             "tools": [tool], "tool_choice": {"type": "tool", "name": tool["name"]}}
-    r = http.post("https://api.anthropic.com/v1/messages", json=body, timeout=90,
+    r = http.post("https://api.anthropic.com/v1/messages", json=body, timeout=time_left(90),
                   headers={"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"})
     r.raise_for_status()
     _track(acfg, r.json())
@@ -3753,7 +3868,7 @@ def tool_items(inp):
 def ai_call_text(http, key, acfg, system, user, max_tokens=600):
     body = {"model": acfg.get("model", "claude-haiku-5-5"), "max_tokens": max_tokens,
             "system": _system(system), "messages": [{"role": "user", "content": user}]}
-    r = http.post("https://api.anthropic.com/v1/messages", json=body, timeout=60,
+    r = http.post("https://api.anthropic.com/v1/messages", json=body, timeout=time_left(60),
                   headers={"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"})
     r.raise_for_status()
     _track(acfg, r.json())
@@ -3773,6 +3888,17 @@ FIT_STOP = {"that", "with", "from", "this", "have", "over", "after", "into", "sa
 
 def fit_words(text):
     return {w[:6] for w in re.findall(r"[a-z0-9]{4,}", URL_RE.sub(" ", text or "").lower())} - {w[:6] for w in FIT_STOP}
+
+
+ENGLISH_RE = re.compile(r"\b(the|of|and|to|in|for|on|is|are|was|with|after|over|from|as|at|by|its|his|her|has|have|says?|"
+                        r"will|new|not|how|why|what|who|that|this|into|amid|against|about|more|than|up|out|be)\b", re.I)
+
+
+def looks_english(text):
+    """Headlines in English nearly always carry a few of the commonest English words; a Turkish or Polish
+    headline in Latin letters carries none, and an English summary of it cannot share words with it."""
+    body = re.sub(r"^\[[^\]]*\]\s*", "", URL_RE.sub(" ", text or ""))
+    return len(ENGLISH_RE.findall(body)) >= 2
 
 
 def verdict_fits(text, verdict):
@@ -3925,7 +4051,8 @@ def ai_review(cfg, http, items, state=None):
         keep = d.get("keep") if d.get("keep") in ("urgent", "update", "report", "drop") else None
         if not keep:
             continue
-        if (keep != "drop" or not by_code) and not verdict_fits(it["text"], f"{d.get('line') or ''} {d.get('story') or ''}"):
+        if (keep != "drop" or not by_code) and not (by_code and not looks_english(it["text"])) \
+                and not verdict_fits(it["text"], f"{d.get('line') or ''} {d.get('story') or ''}"):
             misfit += 1
             continue  # the summary is about some other item: no verdict, judged again next cycle
         line = cut(str(d.get("line") or ""), 160)
@@ -4046,13 +4173,31 @@ def send_telegram(http, text, cfg=None, topic=None, silent=False):
                 "disable_web_page_preview": "true", "disable_notification": "true" if silent else "false"}
         if thread:
             data["message_thread_id"] = str(thread)
-        try:
-            r = http.post(f"https://api.telegram.org/bot{tok}/sendMessage", data=data)
-            if getattr(r, "status_code", 200) == 429:
-                time.sleep(3)
-                http.post(f"https://api.telegram.org/bot{tok}/sendMessage", data=data)
-        except Exception as e:
-            log(f"telegram: {e}")
+        url = f"https://api.telegram.org/bot{tok}/sendMessage"
+        for attempt in range(3):
+            try:
+                r = http.post(url, data=data)
+                code = getattr(r, "status_code", 200)
+                if code == 200:
+                    break
+                ERRORS[f"telegram/{code}"] = ERRORS.get(f"telegram/{code}", 0) + 1
+                if code == 429:
+                    try:
+                        wait = float(r.json().get("parameters", {}).get("retry_after", 3))
+                    except Exception:
+                        wait = 3
+                    time.sleep(min(wait, 8))
+                elif code == 400 and "parse_mode" in data:
+                    # Telegram could not read the formatting: the same text goes out plain, so nothing is lost
+                    data = dict(data, text=html.unescape(re.sub(r"<[^>]+>", "", c)))
+                    data.pop("parse_mode")
+                elif code >= 500:
+                    time.sleep(2)
+                else:
+                    break
+            except Exception as e:
+                ERRORS[f"telegram/{type(e).__name__}"] = ERRORS.get(f"telegram/{type(e).__name__}", 0) + 1
+                time.sleep(2)
         time.sleep(0.4)
 
 
@@ -4205,8 +4350,9 @@ def find_article(http, title):
 
 VERIFY_TOOL = {"name": "dates", "description": "When each item's event happened.",
                "input_schema": {"type": "object", "required": ["items"], "properties": {"items": {"type": "array", "items": {
-                   "type": "object", "required": ["id", "recency"], "properties": {
+                   "type": "object", "required": ["id", "ref", "recency"], "properties": {
                        "id": {"type": "integer"},
+                       "ref": {"type": "string", "description": "the code in <> at the start of the item, copied exactly"},
                        "recency": {"type": "string", "enum": ["fresh", "old", "unclear"]},
                        "event_date": {"type": "string"}}}}}}}
 VERIFY_SYSTEM = """You check whether news items are really new. Today is {today}.
@@ -4228,7 +4374,8 @@ def ai_verify_dates(cfg, http, rows, t, state=None):
     if ai_month_spend(state) >= float(acfg.get("monthly_budget_usd", 15)) * 1.3:
         return {}
     days = (cfg.get("news", {}) or {}).get("date_max_age_days", 4)
-    user = "\n\n".join(f"{i}. HEADLINE: {cut(h, 200)}\nPAGE DATE: {d.date().isoformat() if d else 'not found'}\nTEXT: {cut(x, 1200) or '(none)'}"
+    refs = ["d" + hashlib.sha1(f"{i}|{h}".encode()).hexdigest()[:5] for i, (h, d, x) in enumerate(rows, 1)]
+    user = "\n\n".join(f"{i}. <{refs[i - 1]}> HEADLINE: {cut(h, 200)}\nPAGE DATE: {d.date().isoformat() if d else 'not found'}\nTEXT: {cut(x, 1200) or '(none)'}"
                        for i, (h, d, x) in enumerate(rows, 1))
     try:
         got = ai_call_tool(http, key, acfg, VERIFY_SYSTEM.format(today=t.date().isoformat(), days=days), user, VERIFY_TOOL, max_tokens=1500)
@@ -4238,8 +4385,18 @@ def ai_verify_dates(cfg, http, rows, t, state=None):
     out = {}
     for d in got.get("items", []):
         try:
-            if d.get("recency") in ("fresh", "old", "unclear"):
-                out[int(d["id"]) - 1] = (d["recency"], str(d.get("event_date") or "")[:10])
+            if d.get("recency") not in ("fresh", "old", "unclear"):
+                continue
+            # by the code it echoes; an answer with a code that is not ours is counted by its number only
+            # when that number is in range and the model sent no code at all
+            ref = str(d.get("ref") or "").strip().strip("<>")
+            if ref in refs:
+                i = refs.index(ref)
+            elif not ref and 0 < int(d["id"]) <= len(rows):
+                i = int(d["id"]) - 1
+            else:
+                continue
+            out[i] = (d["recency"], str(d.get("event_date") or "")[:10])
         except (KeyError, TypeError, ValueError):
             pass
     return out
@@ -4258,6 +4415,22 @@ def source_keys(it):
     if src:
         keys.append("src:" + src)
     return list(dict.fromkeys(k for k in keys if k))
+
+
+def date_confirm(s, how, low_cap=65):
+    """The story's date is settled: the warning goes and the score it had before the warning comes back."""
+    s.pop("date_unsure", None)
+    if s.get("pub_checked") in (None, "skipped", "unknown"):
+        s["pub_checked"] = how
+    raw = s.pop("ai_raw", None)
+    if raw is None and s.get("facts") and (s.get("ai_score") or 0) >= 60:
+        raw = fact_score(s["facts"])  # stories capped before the uncapped score was kept
+    if raw is not None and raw > (s.get("ai_score") or 0):
+        s["ai_score"] = min(raw, 30 if s.get("fg_dup") else 55 if s.get("analysis") else low_cap if s.get("low_trust") else 100)
+
+
+def date_settled(s):
+    return s.get("old_article") or s.get("pub_checked") not in (None, "skipped", "unknown")
 
 
 def check_dates(cfg, http, items, t, state=None, recheck=False, limit=None):
@@ -4310,9 +4483,15 @@ def check_dates(cfg, http, items, t, state=None, recheck=False, limit=None):
             if url and "news.google.com" in url:
                 url = gnews_decode(url) or find_article(http, head)
             if url and time.time() < DEADLINE[0] - 20:
-                r = http.get(url, retry=False, timeout=8)
-                if r.ok:
-                    pub, text, final = page_date(r.text, r.url), page_text(r.text), r.url
+                try:
+                    r = http.get(url, retry=False, timeout=8)
+                    if r.ok:
+                        pub, text, final = page_date(r.text, r.url), page_text(r.text), r.url
+                except Exception as ex:
+                    log(f"datecheck: {type(ex).__name__}")
+                if pub is None and "news.google.com" not in url:
+                    pub = url_date(url)  # the page would not open (many sites refuse servers): a date in its address still counts
+                    final = final or (url if pub else None)
         except Exception as ex:
             log(f"datecheck: {type(ex).__name__}")
         return it, pub, text, final
@@ -4350,10 +4529,19 @@ def check_dates(cfg, http, items, t, state=None, recheck=False, limit=None):
     for it in todo:
         if it.get("old_article") or it.get("pub_checked") not in ("unknown", "skipped"):
             continue
-        it["date_unsure"] = True  # listed with a warning, never a phone buzz
-        if (it.get("ai_score") or 0) > unsure_cap:
-            it["ai_score"] = unsure_cap
-        it["urgent"] = False
+        if outlets(it) >= 3 and not relister(it):
+            date_confirm(it, "sources", ncfg.get("low_trust_max_score", 65))  # three outlets on one event in two days: it is current
+            continue
+        mark_unsure(it, unsure_cap)
+
+
+def mark_unsure(it, unsure_cap):
+    """Listed with a warning, never a phone buzz; the score it had is kept for when the date is settled."""
+    it["date_unsure"] = True
+    if (it.get("ai_score") or 0) > unsure_cap:
+        it.setdefault("ai_raw", it["ai_score"])
+        it["ai_score"] = unsure_cap
+    it["urgent"] = False
 
 
 def sent_usd(txt):
@@ -4547,7 +4735,7 @@ def digest_item(cfg, s, slugs, since=None, week=False, rank=None):
     # one date per line: the article's own date when the outlet gives one, otherwise when we found it
     pub = re.search(r"(?:^|·\s)(\d{1,2} [A-Z][a-z]{2})(?=\s*(·|$))", meta)
     if pub:
-        meta = (meta[:pub.start()] + meta[pub.end():]).strip(" ·").replace(" ·  · ", " · ")
+        meta = re.sub(r"\s{2,}", " ", (meta[:pub.start()] + meta[pub.end():]).strip(" ·").replace(" ·  · ", " · "))
         date = pub.group(1)
     else:
         date = when_str(cfg, s["first"])
@@ -4599,25 +4787,40 @@ def ai_backfill(cfg, http, state, t, limit=160):
     before a digest, so they are not hidden. Each story is tried once."""
     if not ai_on():
         return
-    week = dt.timedelta(days=(cfg.get("digest", {}) or {}).get("keep_days", 7))
-    cands = [s for s in state.get("stories", []) if s.get("rubric") != RUBRIC and s.get("backfilled") != RUBRIC
-             and s["check"] not in HARD_CHECKS and t - parse_iso(s["first"]) <= week
-             and (not s.get("minor") or s.get("ai_keep"))]
-    cands = sorted(cands, key=lambda s: s["first"], reverse=True)[:limit]
+    todo = backfill_todo(cfg, state, t)
+    cands = todo[:limit]
     if not cands:
-        return
+        return 0
     items = [{"key": s["key"], "check": s["check"], "level": s["level"], "text": s["text"],
               "urgent": bool(s.get("urgent")), "minor": False} for s in cands]
     ai_review(cfg, http, items, state)
     apply_caps(cfg, items, state)
+    left = len(todo) - len(cands)
     for s, it in zip(cands, items):
         if "ai_pending" in it:
-            continue  # the AI failed: try again before the next digest
+            # no usable verdict: one more try on a later pass, then the story keeps its rule-based result
+            s["bf_tries"] = s.get("bf_tries", 0) + 1
+            if s["bf_tries"] < 2:
+                left += 1
+                continue
+            s["backfilled"] = RUBRIC
+            continue
+        s.pop("bf_tries", None)
         s["backfilled"] = RUBRIC
         for f in ("line", "ai_keep", "ai_score", "why", "topic", "summary", "details", "rubric", "facts", "analysis", "low_trust", "fg_dup"):
             if it.get(f) is not None:
                 s[f] = it[f]
         s["urgent"], s["minor"] = it["urgent"], it.get("minor", False)
+    return left
+
+
+def backfill_todo(cfg, state, t):
+    """Stored stories of the week that still have no verdict from the current rubric, newest first."""
+    week = dt.timedelta(days=(cfg.get("digest", {}) or {}).get("keep_days", 7))
+    todo = [s for s in state.get("stories", []) if s.get("rubric") != RUBRIC and s.get("backfilled") != RUBRIC
+            and s["check"] not in HARD_CHECKS and t - parse_iso(s["first"]) <= week
+            and (not s.get("minor") or s.get("ai_keep") in ("urgent", "update", "report"))]
+    return sorted(todo, key=lambda s: s["first"], reverse=True)
 
 
 RERANK_SYSTEM = """You are the editor scoring stories for a FairGambling news digest. FairGambling is a watchdog for crypto casino players that checks operators against on-chain data and documents; it also covers online gambling enforcement and prediction markets (as finance, not casinos).
@@ -4894,6 +5097,9 @@ def format_digest(cfg, state, http, t):
         if any(t - parse_iso(x["first"]) <= dt.timedelta(hours=12) for x in flow_days[d]):
             warn.append(f"Deposit data came back empty for {len(flow_days[d])} casino wallets on {d}: "
                         f"probably our data source, not the casinos")
+    for ch, g in sorted((state.get("chain_gaps") or {}).items()):
+        if parse_iso(g["at"]) > since:
+            warn.append(f"Chain watcher ({ch}) had fallen {g['blocks']:,} blocks behind and resumed at the latest blocks; transfers in that gap were not read")
     if state.get("ai_error"):
         q = len(state.get("ai_queue", []))
         warn.append(f"AI check failing ({state['ai_error']})" + (f", {q} items waiting" if q else ""))
@@ -4936,6 +5142,28 @@ def send_slack(http, text, cfg=None):
                 log(f"slack: {type(e).__name__}")
                 time.sleep(2)
         time.sleep(1.1)
+
+
+STAGE_FAILS = []
+
+
+def where(e):
+    """Where an error happened, as file line numbers only (the log is public: never the message, which can quote data)."""
+    import traceback
+    frames = [f for f in traceback.extract_tb(e.__traceback__) if f.filename.endswith("radar.py")][-3:]
+    return type(e).__name__ + " at " + " < ".join(f"{f.name}:{f.lineno}" for f in reversed(frames))
+
+
+def stage(name, fn, *a, **kw):
+    """One step of the delivery. A step that fails is logged and skipped; the cycle goes on and the state is
+    saved, so one bad answer or one odd story can never stop the radar."""
+    try:
+        return fn(*a, **kw)
+    except Exception as e:
+        STAGE_FAILS.append(name)
+        ERRORS[f"stage:{name}"] = ERRORS.get(f"stage:{name}", 0) + 1
+        print(f"stage {name} failed: {where(e)}")
+        return None
 
 
 def deliver(cfg, state, http, alerts, t, dry):
@@ -4989,12 +5217,16 @@ def deliver(cfg, state, http, alerts, t, dry):
         it["minor"] = classify(cfg, it) == "minor"
         it["urgent"] = not it["minor"] and is_urgent(cfg, Alert(it["level"], it["check"], it["key"], it["text"]))
         it.pop("ai_pending", None)
+    del STAGE_FAILS[:]
     if ai_on():
-        fg_index(cfg, http, state, t)  # our own recent headlines teach the AI what we cover (cached 3h)
-    ai_review(cfg, http, batch, state)
-    apply_caps(cfg, batch, state)
+        stage("fg_index", fg_index, cfg, http, state, t)  # our own recent headlines teach the AI what we cover (cached 3h)
+    if stage("judge", ai_review, cfg, http, batch, state) is None and "judge" in STAGE_FAILS:
+        for it in batch:  # the judging step itself broke: everything it should have judged waits for the next cycle
+            if not it.get("ai_keep") and not it.get("minor") and it["check"] not in HARD_CHECKS:
+                it["ai_pending"] = it.get("ai_pending", 0) + 1
+    stage("caps", apply_caps, cfg, batch, state)
     if ai_on():
-        check_dates(cfg, http, batch, t, state)
+        stage("dates", check_dates, cfg, http, batch, t, state)
         # stored stories that never got a date verdict (a busy cycle) are checked now, best score first,
         # so nothing reaches a digest unchecked
         h48 = dt.timedelta(hours=dcfg.get("recent_hours", 48))
@@ -5002,13 +5234,15 @@ def deliver(cfg, state, http, alerts, t, dry):
                    and s.get("pub_checked") in (None, "skipped") and (s.get("ai_score") or 0) >= 60
                    and t - parse_iso(s["first"]) <= h48 and visible(s)]
         if pending and time.time() < DEADLINE[0] - 45:
-            check_dates(cfg, http, pending, t, state, recheck=True, limit=8)
+            stage("dates_pending", check_dates, cfg, http, pending, t, state, recheck=True, limit=8)
     if ai_on() and state.get("rejudge") and time.time() < DEADLINE[0] - 40:
-        ai_backfill(cfg, http, state, t, limit=80)  # the repaired stories, newest first
-        left = sum(1 for s in state.get("stories", []) if s.get("rubric") != RUBRIC and s.get("backfilled") != RUBRIC
-                   and s["check"] not in HARD_CHECKS and not s.get("minor") and t - parse_iso(s["first"]) <= dt.timedelta(days=2))
-        state["rejudge"] = left
-        if not left:
+        # the repaired stories, newest first, a batch per cycle; the pass ends by itself: every story is
+        # tried at most twice, and a batch that judges nothing ends it too (the next digest picks up the rest)
+        before = len(backfill_todo(cfg, state, t))
+        left = stage("rejudge", ai_backfill, cfg, http, state, t, limit=80)
+        if left and left < before:
+            state["rejudge"] = left
+        else:
             state.pop("rejudge", None)
     hold = []
     if ai_on():
@@ -5023,13 +5257,23 @@ def deliver(cfg, state, http, alerts, t, dry):
     state["ai_queue"] = hold[-400:]
     ready = [it for it in batch if it not in hold]
     state["inbox"] = (state.get("inbox", []) + ready)[-tcfg.get("inbox_size", 5000):]
-    new_stories = add_to_stories(state, ready, t, keep_hours=max(dcfg.get("memory_days", 14), dcfg.get("keep_days", 7)) * 24)
+    new_stories = add_to_stories(state, ready, t, keep_hours=max(dcfg.get("memory_days", 14), dcfg.get("keep_days", 7)) * 24,
+                                 low_cap=(cfg.get("news", {}) or {}).get("low_trust_max_score", 65))
     out = []  # (text, kind, silent)
+    # A story can become ready after the cycle that found it: its date is confirmed a few minutes later, or a
+    # proper outlet picks up what a small site had first. Stories of the last hours that were never sent in
+    # any form are therefore looked at again, next to the new ones. (Only stories found after this rule came in.)
+    ripe_from = state.setdefault("ripe_from", iso(t))
+    ripe_h = dt.timedelta(hours=dcfg.get("ripe_hours", 6))
+    new_ids = {id(x) for x in new_stories}
+    ripe = [x for x in state.get("stories", []) if id(x) not in new_ids and x["first"] >= ripe_from and t - parse_iso(x["first"]) <= ripe_h
+            and x["check"] in ("news", "outlets", "telegram", "forum", "x", "pages", "register")
+            and not (x.get("lead") or x.get("instant") or x.get("shown")) and not x.get("old_article")]
 
     # instant alerts: breaking only, capped per day; the rest waits for the digest
     log_t = [x for x in state.get("instant_log", []) if t - parse_iso(x) < dt.timedelta(hours=24)]
     cap = dcfg.get("max_instant_per_day", 8)
-    breaking = [s for s in merge_same_wallet(new_stories) if visible(s) and instant_worthy(cfg, s)]
+    breaking = [s for s in merge_same_wallet(new_stories) + ripe if visible(s) and instant_worthy(cfg, s)]
     for s in sorted(breaking, key=lambda s: -score(cfg, s)):
         if len(log_t) >= cap:
             break
@@ -5037,6 +5281,7 @@ def deliver(cfg, state, http, alerts, t, dry):
         for orig in new_stories:
             if orig["key"] == s["key"]:
                 orig["instant"] = True
+        ripe = [x for x in ripe if x is not s]
         log_t.append(iso(t))
         out.append((format_urgent(cfg, s, t), "instant", False))
     state["instant_log"] = log_t
@@ -5050,16 +5295,25 @@ def deliver(cfg, state, http, alerts, t, dry):
         lead_log = [x for x in state.get("lead_log", []) if t - parse_iso(x) < dt.timedelta(hours=24)]
         told = [head_stems(x["text"]) for x in state.get("stories", [])
                 if (x.get("lead") or x.get("instant") or x.get("shown")) and t - parse_iso(x["first"]) < dt.timedelta(days=5)]
+        told += [head_stems(x["line"]) for x in state.get("stories", [])
+                 if x.get("line") and (x.get("lead") or x.get("instant") or x.get("shown")) and t - parse_iso(x["first"]) < dt.timedelta(days=5)]
         fresh_fact = lambda s: (s.get("facts") or {}).get("novelty") in ("new", "follow_up") and not s.get("analysis") \
             and not s.get("low_trust") and not s.get("fg_dup") \
             and not (s["check"] in ("news", "outlets") and s.get("pub_checked") in (None, "skipped")) \
-            and not any(len(head_stems(s["text"]) & h) >= 3 for h in told)
-        leads = [s for s in new_stories if not s.get("instant") and visible(s) and digest_ok(cfg, s) and fresh_fact(s)
+            and not any(same_headline(head_stems(s["text"]), h) or (s.get("line") and same_headline(head_stems(s["line"]), h)) for h in told)
+        leads = [s for s in new_stories + ripe if not s.get("instant") and visible(s) and digest_ok(cfg, s) and fresh_fact(s)
                  and (s.get("ai_score") or 0) >= lead_min and not s.get("old_article") and not s.get("date_unsure")
                  and s["check"] in ("news", "outlets", "telegram", "forum", "x", "pages", "register")]
         leads = sorted(leads, key=lambda s: -(s.get("ai_score") or 0))[:max(0, dcfg.get("max_leads_per_day", 12) - len(lead_log))][:4]
         if leads:
             slugs = (state.get("fg_index") or {}).get("slugs") or []
+            picked = []
+            for s in leads:  # two outlets on one event in the same minute are one lead
+                if any(same_headline(head_stems(s["text"]), head_stems(p["text"])) for p in picked):
+                    s["lead"] = True
+                    continue
+                picked.append(s)
+            leads = picked
             for s in leads:
                 s["lead"] = True
                 lead_log.append(iso(t))
@@ -5068,20 +5322,27 @@ def deliver(cfg, state, http, alerts, t, dry):
         state["lead_log"] = lead_log
 
     if slot or manual:
-        ai_backfill(cfg, http, state, t)
+        stage("backfill", ai_backfill, cfg, http, state, t)
         if ai_on():
             # stories stored before their date could be confirmed get one more check before they are ranked
             h48 = dt.timedelta(hours=dcfg.get("recent_hours", 48))
             again = [s for s in state.get("stories", []) if t - parse_iso(s["first"]) <= h48 and visible(s)]
             if time.time() < DEADLINE[0] - 40:
-                check_dates(cfg, http, again, t, state, recheck=True, limit=12)
+                stage("dates_digest", check_dates, cfg, http, again, t, state, recheck=True, limit=12)
+            ucap = min((cfg.get("news", {}) or {}).get("date_unsure_max_score", 69), dcfg.get("instant_min_score", 85) - 1)
             for s in again:
                 if s["check"] in ("news", "outlets") and s.get("pub_checked") in (None, "skipped") and (s.get("ai_score") or 0) >= 60:
-                    s["date_unsure"] = True  # still no verdict: listed with the warning, never as a top story
-        out.append((format_digest(cfg, state, http, t), "digest", dcfg.get("silent", False)))
-        if slot:  # a manual digest does not use up the scheduled one
-            state["digest_slot"] = slot
-            state["digest_at"] = iso(t)
+                    if outlets(s) >= 3:
+                        date_confirm(s, "sources", (cfg.get("news", {}) or {}).get("low_trust_max_score", 65))
+                    else:
+                        mark_unsure(s, ucap)  # still no verdict: listed with the warning, never as a top story
+        text = stage("digest", format_digest, cfg, state, http, t)
+        if text:
+            out.append((text, "digest", dcfg.get("silent", False)))
+            if slot:  # a manual digest does not use up the scheduled one
+                state["digest_slot"] = slot
+                state["digest_at"] = iso(t)
+        # a digest that could not be built is tried again on the next cycle (the slot stays open for 3 hours)
 
     # optional old-style report (report_every_hours > 0), Telegram only: includes what the AI dropped
     if tcfg.get("report_every_hours", 0):
@@ -5127,13 +5388,23 @@ def deliver(cfg, state, http, alerts, t, dry):
             body = "\n\n".join(parts) if parts else "Nothing new in this window."
             out.append((head + "\n\n" + body, "report", False))
 
+    if STAGE_FAILS:
+        tr = state.setdefault("trouble", {})
+        tr["n"] = tr.get("n", 0) + 1
+        if tr["n"] >= 3 and (not tr.get("told") or t - parse_iso(tr["told"]) >= dt.timedelta(hours=6)):
+            tr["told"] = iso(t)
+            out.append(("⚠️ <b>Radar needs a look</b>\nA step of the radar failed in " + str(tr["n"]) + " cycles in a row ("
+                        + esc(", ".join(dict.fromkeys(STAGE_FAILS))) + "). The other steps keep running; details are in the run log.",
+                        "notice", True))
+    elif state.get("trouble"):
+        state["trouble"]["n"] = 0
     cost = ai_book_spend(cfg, state)
     print(f"ai: {len(batch)} items in, run cost ${cost:.4f}, month ${ai_month_spend(state):.2f}")
     for text, kind, silent in out:
         if dry:
             print(text + "\n")
             continue
-        topic_name = {"instant": "urgent", "digest": "updates", "lead": "updates", "report": "reports"}.get(kind, kind)
+        topic_name = {"instant": "urgent", "digest": "updates", "lead": "updates", "report": "reports", "notice": "updates"}.get(kind, kind)
         send_telegram(http, text, cfg, topic_name, silent)
         if kind in ((cfg.get("slack", {}) or {}).get("send") or ["instant", "lead", "digest"]):
             send_slack(http, text, cfg)
@@ -5413,7 +5684,26 @@ def main():
     with ThreadPoolExecutor(max(1, len(parallel))) as ex:
         for got in ex.map(run, parallel):
             alerts += got
-    deliver(cfg, state, http, alerts, t, args.dry and not QUIET)
+    try:
+        deliver(cfg, state, http, alerts, t, args.dry and not QUIET)
+    except Exception as e:
+        # nothing is saved: the same alerts are found again and delivered on the next cycle
+        print(f"deliver failed: {where(e)}")
+        if ERRORS:
+            print("source errors: " + ", ".join(f"{k} {v}" for k, v in sorted(ERRORS.items())))
+        try:
+            old = load_state(args.state)  # as it was before this cycle, plus the count of failed cycles
+            tr = old.setdefault("trouble", {})
+            tr["n"] = tr.get("n", 0) + 1
+            if tr["n"] >= 3 and (not tr.get("told") or t - parse_iso(tr["told"]) >= dt.timedelta(hours=6)) and not args.dry:
+                tr["told"] = iso(t)
+                send_telegram(http, "⚠️ <b>Radar needs a look</b>\n" + str(tr["n"]) + " check cycles in a row could not finish. "
+                              "Nothing is lost: the same alerts are picked up again once it runs. Details are in the run log.", cfg, "updates", True)
+            if old:
+                save_state(args.state, old)
+        except Exception as e2:
+            print(f"deliver failed twice: {where(e2)}")
+        sys.exit(3)
     if ERRORS:
         print("source errors: " + ", ".join(f"{k} {v}" for k, v in sorted(ERRORS.items())))
     state["host_rest"] = http.rest
