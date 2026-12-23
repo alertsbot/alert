@@ -520,3 +520,10 @@ def test_real_stories_are_remembered_longer_than_noise():
              "level": "low", "urgent": False, "minor": False, "ai_keep": "update", "ai_score": 78, "facts": {"novelty": "new", "story": "curacao example licence pulled"}}
     assert radar.add_to_stories(state, [again], T, keep_hours=14 * 24) == []      # a week later it is still the same story
     assert state["stories"][0]["sources"] == 2
+
+
+def test_malformed_ai_answers_never_crash():
+    assert radar.tool_items({"items": '[{"id": 1, "keep": "drop"}]'}) == {"items": [{"id": 1, "keep": "drop"}]}
+    assert radar.tool_items({"items": ["oops", {"id": 2}, None]})["items"] == [{"id": 2}]
+    assert radar.tool_items({"items": "not json"})["items"] == [] and radar.tool_items(None)["items"] == []
+    assert radar.tool_items({"items": {"id": 3}})["items"] == [{"id": 3}]

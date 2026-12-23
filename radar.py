@@ -3729,8 +3729,25 @@ def ai_call_tool(http, key, acfg, system, user, tool, max_tokens=None):
         raise ValueError("answer cut off (max_tokens)")
     for c in r.json().get("content", []):
         if c.get("type") == "tool_use":
-            return c.get("input") or {}
+            return tool_items(c.get("input"))
     raise ValueError("no tool answer")
+
+
+def tool_items(inp):
+    """The tool answer in the one shape the callers expect: {"items": [dict, ...]}. Models now and then
+    send the list as a JSON string, or put a stray string in it; neither may crash a cycle."""
+    if not isinstance(inp, dict):
+        return {"items": []}
+    items = inp.get("items")
+    if isinstance(items, str):
+        try:
+            items = json.loads(items)
+        except ValueError:
+            items = []
+    if isinstance(items, dict):
+        items = [items]
+    inp["items"] = [x for x in (items if isinstance(items, list) else []) if isinstance(x, dict)]
+    return inp
 
 
 def ai_call_text(http, key, acfg, system, user, max_tokens=600):
@@ -3858,7 +3875,8 @@ def ai_review(cfg, http, items, state=None):
     with ThreadPoolExecutor(acfg.get("parallel", 4)) as ex:
         for start, got, err in ex.map(judge, range(0, len(rows), size)):
             if got is not None:
-                verdicts.extend(got.get("items", []))
+                items_got = got.get("items", []) if isinstance(got, dict) else []
+                verdicts.extend(x for x in (items_got if isinstance(items_got, list) else []) if isinstance(x, dict))
             elif err == "late":
                 deferred.extend(batch[start:start + size])  # out of time this cycle: judged next cycle
             else:
@@ -3890,6 +3908,9 @@ def ai_review(cfg, http, items, state=None):
     dups = []
     misfit = 0
     for d in data.get("items", []):
+        if not isinstance(d, dict):
+            misfit += 1  # the model sometimes returns a bare string in the list
+            continue
         # the verdict is matched by the code it echoes, never by its position: a model that loses count
         # once would otherwise hang every later verdict on the wrong story
         hit = by_ref.get(str(d.get("ref") or "").strip().strip("<>"))
