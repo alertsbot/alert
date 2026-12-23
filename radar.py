@@ -1262,16 +1262,17 @@ def news_jobs(ncfg, extra_brands=()):
     jobs = []
     for e, ed in enumerate(ncfg.get("editions", [])):
         words = ed.get("words", [])
-        for q in ed.get("queries", []):
+        more_q = (ncfg.get("more_queries") or {}).get(f"{ed.get('lang')}/{ed.get('country')}", []) if not ed.get("name") else []
+        for q in list(dict.fromkeys(ed.get("queries", []) + more_q)):
             jobs.append((e, q, "generic"))
         for w in ed.get("words", [])[:harvest and 4 or 0]:
             jobs.append((e, w, "harvest"))  # broad local searches: mostly to learn new outlets
-        for c, ch in enumerate(chunks):
+        for c, ch in enumerate(chunks if not ed.get("name") else []):  # a named extra edition only runs its own searches
             q = "(" + " OR ".join(f'"{b}"' for b in ch) + ")"
             if words:
                 q += " (" + " OR ".join(f'"{w}"' if " " in w else w for w in words) + ")"
             jobs.append((e, q, "brand"))
-        if ed.get("lang", "").startswith("en") and more:
+        if ed.get("lang", "").startswith("en") and more and not ed.get("name"):
             # every other casino we track, searched in the English editions with that edition's trouble words
             for i in range(0, len(more), size):
                 q = "(" + " OR ".join(f'"{b}"' for b in more[i:i + size]) + ")"
@@ -1287,6 +1288,8 @@ def big_jobs(ncfg):
     size = ncfg.get("big_per_query", 6)
     out = []
     for e, ed in enumerate(ncfg.get("editions", [])):
+        if ed.get("name"):
+            continue  # a named extra edition only runs its own searches
         for i in range(0, len(names), size):
             out.append((e, " OR ".join(f'"{b}"' for b in names[i:i + size]), "big"))
     return out
@@ -1320,6 +1323,14 @@ def check_news(cfg, state, http, t, budget=None):
     hot = re.compile("|".join(re.escape(b.lower()) for b in ncfg.get("brands", []) + ncfg.get("hot_words", [])), re.I)
     topic_re_news = outlet_terms(cfg)[2]
     rotation = big_rest + news_jobs(ncfg, cfg.get("wallet_brands", []))
+    # the list of searches changed (config edit): a new search brings up days of older headlines the first
+    # time it runs, so for one full rotation only items from the last 3 hours count as new
+    sig = hashlib.sha1(repr(sorted((eds[e].get("lang"), eds[e].get("country"), q) for e, q, _ in big_core + rotation)).encode()).hexdigest()[:12]
+    if st.get("jobs_sig") != sig:
+        if st.get("jobs_sig") or seen:
+            st["warm_until"] = iso(t + dt.timedelta(minutes=ncfg.get("warm_minutes", 45)))
+            warm = True
+        st["jobs_sig"] = sig
     results = []
     stats = {"bing": 0, "bing_fail": 0, "google": 0}
 

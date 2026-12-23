@@ -169,7 +169,7 @@ news:
   # Bing News answers cloud servers in every market and carries the load. Google News allows a server
   # about 15 searches a minute and then blocks it for a long time, so it gets a small steady share
   # (each proxy in RADAR_PROXIES adds another share). GDELT refuses cloud servers most of the time.
-  bing_per_run: 110         # Bing rotation searches per cycle (the whole list comes round about every 30 minutes)
+  bing_per_run: 220         # Bing rotation searches per cycle (the whole list comes round about every 30 minutes)
   google_per_run: 10        # Google searches per cycle and connection, paced
   google_gap_s: 5           # seconds between Google searches on one connection
   google_rest_s: 900        # after a block Google is left alone this long (remembered between cycles)
@@ -181,6 +181,52 @@ news:
     gdelt: true             # one group of big names per cycle; rests 30 minutes after a refusal
     gdelt_per_query: 10
     gdelt_minutes: 120
+  # MORE LOCAL SEARCHES per edition (key: lang/country), on top of each edition's own queries. Not only crypto:
+  # any illegal gambling bust, regulator fine, blocked site, betting fraud or match-fixing case in that country.
+  more_queries:
+    en-US/US: ["illegal online gambling arrested", "online casino class action", "sweepstakes casino cease and desist", "offshore sportsbook indicted",
+               "online casino data breach", "gaming commission fine sportsbook", "sports betting scandal charged", "prediction market cease and desist",
+               "online gambling bill state ban sweepstakes", "casino streamer lawsuit", "attorney general online casino lawsuit", "tribal gaming prediction market lawsuit"]
+    en-GB/GB: ["Gambling Commission fine", "illegal gambling ring arrested", "online casino licence revoked", "betting firm fined", "gambling black market crypto", "ASA ruling gambling ad"]
+    en-IN/IN: ["online betting racket busted", "illegal betting app arrested", "online gaming ban India", "betting app ED attached", "online betting influencers booked"]
+    en-AU/AU: ["illegal offshore gambling ACMA", "online casino AUSTRAC", "betting company fined Australia", "illegal gambling syndicate arrested Australia", "online casino influencers ACMA"]
+    en-PH/PH: ["POGO raid arrested", "illegal online gambling Philippines", "PAGCOR license revoked", "online gambling ban Philippines", "e-sabong arrested"]
+    en-NG/NG: ["betting company licence revoked Nigeria", "online betting fraud arrested Nigeria", "sports betting regulation Nigeria"]
+    cs/CZ: ["nelegální sázení policie", "hazard pokuta", "online kasino podvod", "sázková kancelář obvinění"]
+    sk/SK: ["nelegálne stávkovanie polícia", "hazard pokuta úrad"]
+    pl/PL: ["nielegalne zakłady bukmacherskie zatrzymani", "kasyno internetowe oszustwo", "KAS hazard zatrzymani"]
+    de/DE: ["illegales Glücksspiel Festnahmen", "Sportwetten Betrug Razzia", "Glücksspielbehörde Untersagung", "Online-Casino Urteil Rückzahlung"]
+    de/AT: ["illegales Glücksspiel Razzia Österreich", "Online-Casino Klage Rückforderung"]
+    nl/NL: ["illegaal gokken aangehouden", "goksite boete", "online gokken verbod"]
+    fr/FR: ["paris illégaux interpellations", "site de jeux illégal bloqué", "casino en ligne arnaque"]
+    it/IT: ["scommesse illegali arresti", "gioco d'azzardo online sequestro", "ADM siti oscurati"]
+    es/ES: ["juego ilegal online detenidos", "casa de apuestas multa", "DGOJ sanción", "amaño de partidos apuestas detenidos"]
+    es-419/MX: ["apuestas ilegales en línea detenidos", "casino en línea fraude"]
+    es-419/AR: ["apuestas ilegales online allanamientos", "casino online ilegal imputados", "apuestas online menores causa"]
+    pt-BR/BR: ["bets operação polícia federal", "casa de apostas bloqueio", "influenciador bets preso", "CPI das bets", "apostas lavagem de dinheiro operação"]
+    pt-PT/PT: ["jogo ilegal online detidos", "apostas ilegais PJ"]
+    sv/SE: ["olagligt spel polisen", "spelbolag sanktionsavgift", "matchfixning spel"]
+    "no/NO": ["ulovlig pengespill politi", "Lotteritilsynet vedtak"]
+    da/DK: ["ulovligt spil politi", "Spillemyndigheden blokering"]
+    fi/FI: ["laiton rahapeli poliisi", "nettikasino huijaus"]
+    hu/HU: ["illegális szerencsejáték rendőrség", "online kaszinó csalás"]
+    ro/RO: ["jocuri de noroc ilegale percheziții", "pariuri online DIICOT"]
+    el/GR: ["παράνομο στοίχημα συλλήψεις", "παράνομος τζόγος διαδίκτυο"]
+    tr/TR: ["yasa dışı bahis operasyonu", "sanal kumar gözaltı", "yasa dışı bahis MASAK", "bahis sitesi çökertildi"]
+    ru/RU: ["нелегальное онлайн-казино задержаны", "букмекер уголовное дело", "онлайн-казино блокировка"]
+    uk/UA: ["онлайн-казино БЕБ", "нелегальний гральний бізнес викрили", "PlayCity ліцензія"]
+    he/IL: ["הימורים לא חוקיים מעצר", "אתר הימורים משטרה"]
+    ar/AE: ["مراهنات إلكترونية القبض", "قمار إلكتروني ضبط"]
+    th/TH: ["เว็บพนันออนไลน์ จับกุม", "พนันออนไลน์ ยึดทรัพย์", "เว็บพนัน ตำรวจไซเบอร์", "บ่อนออนไลน์ ทลาย"]
+    vi/VN: ["đánh bạc trực tuyến triệt phá", "đường dây cá độ bắt giữ", "đánh bạc qua mạng nghìn tỷ"]
+    id/ID: ["judi online ditangkap", "situs judi online diblokir", "bandar judi online", "judi online PPATK"]
+    ms/MY: ["judi dalam talian serbuan", "judi online ditahan polis"]
+    tl/PH: ["ilegal na online sugal arestado", "POGO raid"]
+    ja/JP: ["オンラインカジノ 摘発", "違法賭博 逮捕", "オンラインカジノ 決済代行 逮捕"]
+    ko/KR: ["불법 도박사이트 검거", "온라인 도박 총책 구속", "불법 스포츠토토 검거"]
+    zh-TW/TW: ["線上賭博 查獲", "博弈機房 逮捕", "非法賭博網站"]
+    zh-HK/HK: ["非法賭博 拘捕", "網上賭博集團"]
+    hi/IN: ["ऑनलाइन सट्टा गिरफ्तार", "सट्टेबाजी ऐप ईडी", "ऑनलाइन गेमिंग प्रतिबंध"]
   # TOP NAMES searched one by one on Bing (US and UK) on every cycle: every fresh headline, newest first.
   solo_names: [Stake.com, Stake casino, Stake.us, Easygo, Roobet, Rainbet, Shuffle.com, Rollbit, BC.Game, Gamdom,
                Polymarket, Kalshi, crypto casino, Goated casino, prediction market, sweepstakes casino]
@@ -265,6 +311,26 @@ news:
     - {lang: zh-TW, country: TW, ceid: "TW:zh-Hant", words: [警方, 逮捕, 賭博], queries: ["線上賭場 虛擬貨幣"]}
     - {lang: zh-HK, country: HK, ceid: "HK:zh-Hant", words: [警方, 拘捕, 賭博], queries: ["網上賭博 加密貨幣"]}
     - {lang: hi, country: IN, words: [पुलिस, गिरफ्तार, सट्टा], queries: ["ऑनलाइन सट्टा क्रिप्टो"]}
+    # --- more English-speaking markets
+    - {lang: en-CA, country: CA, words: [police, charged, arrested, fined, AGCO, penalty, lawsuit], queries: ["illegal online gambling charged Canada", "AGCO penalty operator", "iGaming Ontario operator fined", "online casino class action Canada"]}
+    - {lang: en-ZA, country: ZA, words: [police, arrested, Hawks, raid, "gambling board"], queries: ["illegal online gambling arrested South Africa", "gambling board online casino illegal", "betting company South Africa fined"]}
+    - {lang: en-IE, country: IE, words: [gardaí, arrested, fined, regulator], queries: ["gambling regulator Ireland online", "illegal gambling Ireland gardaí"]}
+    - {lang: en-NZ, country: NZ, words: [police, fined, DIA, charged], queries: ["online casino New Zealand DIA", "illegal online gambling New Zealand influencer"]}
+    - {lang: en-SG, country: SG, words: [police, arrested, charged, syndicate], queries: ["illegal online gambling arrested Singapore", "remote gambling syndicate charged"]}
+    - {lang: en-KE, country: KE, words: [police, arrested, BCLB, licence, suspended], queries: ["betting firms licence Kenya BCLB", "betting company Kenya suspended", "Aviator betting Kenya"]}
+    - {lang: bn, country: BD, words: [পুলিশ, গ্রেপ্তার, জুয়া], queries: ["অনলাইন জুয়া গ্রেপ্তার", "অনলাইন বেটিং চক্র"]}
+    # --- countries with no edition of their own: English searches from the US edition
+    - {lang: en-US, country: US, name: world, words: [police, arrested, raid, charged, seized, banned, blocked, licence],
+       queries: ["online betting arrested Nepal", "1xBet agents arrested", "online gambling arrested Bangladesh", "online betting app arrested Pakistan",
+                 "online gambling raid Sri Lanka", "online gambling raid Cambodia", "scam compound online gambling Myanmar", "online gambling Laos raid",
+                 "online casino Georgia regulation", "online casino Armenia ban", "online casino Kazakhstan arrested", "betting company Ghana Gaming Commission",
+                 "betting company Uganda licence", "betting Tanzania Gaming Board", "online betting Ethiopia ban", "online gambling Zambia",
+                 "Curaçao gaming licence revoked", "Anjouan gaming licence", "Isle of Man gambling licence suspended", "Malta Gaming Authority licence cancelled",
+                 "Kahnawake licence online casino", "Tobique gaming licence", "Costa Rica online casino raid", "Macau junket online gambling arrested",
+                 "Dubai online gambling arrested", "Saudi online gambling arrested", "Iran online gambling arrested", "Interpol illegal gambling operation",
+                 "Europol illegal gambling network", "match fixing betting arrests", "online casino money laundering arrests", "crypto gambling money laundering charged",
+                 "streamer casino sponsorship lawsuit", "Kick streamer gambling arrested", "casino influencer arrested", "celebrity buys online casino",
+                 "online casino acquisition crypto", "crypto casino licence granted", "crypto casino exits market", "online casino blocks country players"]}
 
 # ================================================================ forum
 forum:

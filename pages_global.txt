@@ -5,34 +5,26 @@
 # Dead or blocked pages are skipped and counted in the digest footer.
 
 # ---------- Europe: gambling regulators
-Ireland GRAI | https://www.grai.ie/news |
-Isle of Man GSC | https://www.isleofmangsc.com/gambling/news/ |
-Alderney AGCC | https://www.gamblingcontrol.org/news/ |
-Jersey Gambling Commission | https://www.jgc.je/news/ |
+Ireland GRAI | https://www.grai.ie/news | 
+Isle of Man GSC | https://www.isleofmangsc.com/gambling/ | 
+Alderney AGCC | https://www.gamblingcontrol.org/news/ | 
+Jersey Gambling Commission | https://www.jgc.je/news/ | 
 Gibraltar government press | https://www.gibraltar.gov.gi/press-releases | beat
-Sweden Spelinspektionen | https://www.spelinspektionen.se/press/nyhetsarkiv/ |
-Sweden Spelinspektionen decisions | https://www.spelinspektionen.se/om-oss/beslut-och-domar/ |
-Denmark Spillemyndigheden | https://www.spillemyndigheden.dk/nyheder |
-Denmark Spillemyndigheden EN | https://www.spillemyndigheden.dk/en/news |
-Netherlands KSA English | https://kansspelautoriteit.nl/english/news/ |
-Belgium Gaming Commission | https://www.gamingcommission.be/en/news |
-France ANJ | https://anj.fr/ | p=actualit|communique|presse|sanction
-Switzerland Gespa | https://www.gespa.ch/de/medien/medienmitteilungen |
-Switzerland ESBK | https://www.esbk.admin.ch/esbk/de/home/aktuell/news.html |
-Italy ADM | https://www.adm.gov.it/portale/comunicati-stampa |
-Portugal SRIJ | https://www.srij.turismodeportugal.pt/pt/noticias |
-Greece HGC | https://www.gamingcommission.gov.gr/index.php/en/ |
-Cyprus NBA | https://nba.gov.cy/en/news/ |
-Romania ONJN | https://onjn.gov.ro/comunicate/ |
-Romania ONJN home | https://onjn.gov.ro/ |
-Lithuania LPT | https://lpt.lrv.lt/lt/naujienos/ |
-Latvia IAUI | https://www.iaui.gov.lv/lv/jaunumi |
-Estonia tax board | https://www.emta.ee/en/news | beat
+Sweden Spelinspektionen | https://www.spelinspektionen.se/press/ | 
+Denmark Spillemyndigheden | https://www.spillemyndigheden.dk/nyheder | 
+Denmark Spillemyndigheden EN | https://www.spillemyndigheden.dk/en/news | 
+Belgium Gaming Commission | https://www.gamingcommission.be/en/news | 
+France ANJ | https://anj.fr/ | 
+Switzerland Gespa | https://www.gespa.ch/de | 
+Italy ADM | https://www.adm.gov.it/portale/comunicati-stampa | 
+Greece HGC | https://www.gamingcommission.gov.gr/index.php/en/ | 
+Cyprus NBA | https://nba.gov.cy/en/news/ | 
+Latvia IAUI | https://www.iaui.gov.lv/lv/jaunumi | 
+Estonia tax board | https://www.emta.ee/en | beat
 Poland KAS | https://www.gov.pl/web/kas/aktualnosci | beat
 Czech finance ministry | https://www.mfcr.cz/cs/ministerstvo/media/tiskove-zpravy | beat
-Ukraine PlayCity | https://playcity.gov.ua/news |
+Ukraine PlayCity | https://playcity.gov.ua/news | 
 Austria finance ministry | https://www.bmf.gv.at/presse/pressemeldungen.html | beat
-Finland police gambling | https://poliisi.fi/en/gambling |
 UK ASA rulings | https://www.asa.org.uk/codes-and-rulings/rulings.html | beat
 UK National Crime Agency | https://www.nationalcrimeagency.gov.uk/news | beat
 UK FCA news | https://www.fca.org.uk/news | beat
@@ -41,148 +33,108 @@ UK FCA news | https://www.fca.org.uk/news | beat
 Eurojust | https://www.eurojust.europa.eu/media-and-events/press-releases-and-news | beat
 Netherlands FIOD | https://www.fiod.nl/category/nieuws/ | beat
 Netherlands prosecution | https://www.om.nl/actueel/nieuws | beat
-Spain Policia Nacional | https://www.policia.es/_es/comunicacion_salaprensa.php | beat
-Spain Guardia Civil | https://www.guardiacivil.es/es/prensa/noticias/index.html | beat
-Italy Guardia di Finanza | https://www.gdf.gov.it/it/gdf-comunica/notizie-ed-eventi/comunicati-stampa | beat
+Spain Guardia Civil | https://www.guardiacivil.es/es/ | beat
+Italy Guardia di Finanza | https://www.gdf.gov.it/it/gdf-comunica/notizie-ed-eventi/ | beat
 Poland CBSP | https://cbsp.policja.pl/cbs/aktualnosci | beat
 Ukraine economic security bureau | https://esbu.gov.ua/news | beat
-Germany Zoll | https://www.zoll.de/DE/Presse/Pressemitteilungen/pressemitteilungen_node.html | beat
-Belgium federal police | https://www.police.be/5998/fr/presse | beat
-Sweden police news | https://polisen.se/aktuellt/nyheter/ | beat
-Malta police | https://pulizija.gov.mt/en/police-force/Pages/News.aspx | beat
+Sweden police news | https://polisen.se/aktuellt/ | beat
 Malta FIAU | https://fiaumalta.org/news/ | beat
 Cyprus police | https://www.police.gov.cy/police/police.nsf/dmlnews_en/dmlnews_en?OpenDocument | beat
 
 # ---------- Offshore licence hubs
-Tobique Gaming Commission | https://tobiquegamingcommission.ca/ |
 Isle of Man government news | https://www.gov.im/news/ | beat
-Curacao government news | https://gobiernu.cw/news/ | beat
-Costa Rica OIJ | https://sitiooij.poder-judicial.go.cr/index.php/oficina-de-prensa/noticias | beat
-Belize FSC | https://www.belizefsc.org.bz/news/ | beat
+Costa Rica OIJ | https://sitiooij.poder-judicial.go.cr/index.php/ | beat
 Vanuatu FSC | https://www.vfsc.vu/news/ | beat
 Nevis FSRC | https://www.nevisfsrc.com/news/ | beat
 
 # ---------- Oceania
-Australia ACMA news | https://www.acma.gov.au/news-and-media |
-Australia ACMA blocked gambling sites | https://www.acma.gov.au/blocked-gambling-websites |
-Australia ACMA gambling investigations | https://www.acma.gov.au/investigations-online-gambling-providers |
-Australia AUSTRAC | https://www.austrac.gov.au/news-and-media/media-release | beat
-Australia Federal Police | https://www.afp.gov.au/news-centre/media-releases | beat
-Australia Victoria VGCCC | https://www.vgccc.vic.gov.au/about-us/news-and-media |
+Australia Federal Police | https://www.afp.gov.au/news-centre | beat
+Australia Victoria VGCCC | https://www.vgccc.vic.gov.au/news | 
 Australia NSW Liquor and Gaming | https://www.liquorandgaming.nsw.gov.au/news-and-media | beat
-Australia NSW casino commission | https://www.nicc.nsw.gov.au/news |
-Australia NT Racing and Wagering | https://industry.nt.gov.au/boards-and-committees/racing-commission |
+Australia NSW casino commission | https://www.nicc.nsw.gov.au/ | 
 Australia ASIC | https://asic.gov.au/newsroom/media-releases/ | beat
-Australia ACCC | https://www.accc.gov.au/news-centre | beat
 New Zealand DIA | https://www.dia.govt.nz/press.nsf/index?OpenView | beat
 
 # ---------- Asia
-Philippines PAGCOR | https://www.pagcor.ph/press/news.php |
-Philippines DOJ | https://www.doj.gov.ph/news.html | beat
-Singapore GRA | https://www.gra.gov.sg/news |
-Singapore Police | https://www.police.gov.sg/Media-Room/News | beat
+Philippines PAGCOR | https://www.pagcor.ph/index.php | 
+Singapore Police | https://www.police.gov.sg/ | beat
 Hong Kong ICAC | https://www.icac.org.hk/en/press/index.html | beat
-Hong Kong Police | https://www.police.gov.hk/ppp_en/03_police_message/pr/ | beat
-Macau DICJ | https://www.dicj.gov.mo/web/en/news/index.html |
-India Enforcement Directorate | https://enforcementdirectorate.gov.in/press-release | beat
+Hong Kong Police | https://www.police.gov.hk/ppp_en/03_police_message/ | beat
+India Enforcement Directorate | https://enforcementdirectorate.gov.in/ | beat
 India PIB | https://pib.gov.in/allRel.aspx | beat
-Indonesia Komdigi | https://www.komdigi.go.id/berita/siaran-pers | beat
-Indonesia PPATK | https://www.ppatk.go.id/news/ | beat
-Malaysia MACC | https://www.sprm.gov.my/index.php?id=21&page_id=103 | beat
-Thailand CIB | https://www.cib.go.th/news | beat
-Thailand AMLO | https://www.amlo.go.th/index.php/en/news | beat
-Vietnam public security | https://en.bocongan.gov.vn/news-events | beat
-Cambodia gambling commission | https://www.cgmc.gov.kh/en/news |
-Sri Lanka police | https://www.police.lk/?page_id=175 | beat
-Japan casino commission | https://www.jcrc.go.jp/english/index.html |
-South Korea gambling commission | https://www.ngcc.go.kr/eng/main.do |
+Indonesia PPATK | https://www.ppatk.go.id/ | beat
+Vietnam public security | https://en.bocongan.gov.vn/ | beat
+Japan casino commission | https://www.jcrc.go.jp/ | 
+South Korea gambling commission | https://www.ngcc.go.kr/ | 
 Kazakhstan financial monitoring | https://www.gov.kz/memleket/entities/afm/press/news?lang=en | beat
-Turkey MASAK | https://masak.hmb.gov.tr/duyurular | beat
 
 # ---------- Africa
-South Africa NGB | https://www.ngb.org.za/media-centre/media-statements.aspx |
-South Africa Western Cape WCGRB | https://www.wcgrb.co.za/news |
-South Africa Hawks | https://www.saps.gov.za/newsroom/ms.php | beat
-Nigeria NLRC | https://nlrc-gov.ng/news/ |
-Nigeria Lagos LSLGA | https://lslga.org/news/ |
-Nigeria EFCC | https://www.efcc.gov.ng/efcc/news-and-information/news-release | beat
-Kenya BCLB | https://bclb.go.ke/ |
-Ghana Gaming Commission | https://gamingcommission.gov.gh/news/ |
-Uganda gaming board | https://lgrb.go.ug/news/ |
-Tanzania Gaming Board | https://www.gamingboard.go.tz/ |
+South Africa NGB | https://www.ngb.org.za/ | 
+South Africa Western Cape WCGRB | https://www.wcgrb.co.za/ | 
+Nigeria Lagos LSLGA | https://lslga.org/news/ | 
+Ghana Gaming Commission | https://gamingcommission.gov.gh/ | 
+Uganda gaming board | https://lgrb.go.ug/news/ | 
+Tanzania Gaming Board | https://www.gamingboard.go.tz/ | 
 
 # ---------- Latin America
-Brazil betting secretariat | https://www.gov.br/fazenda/pt-br/composicao/orgaos/secretaria-de-premios-e-apostas |
+Brazil betting secretariat | https://www.gov.br/fazenda/pt-br/composicao/orgaos/secretaria-de-premios-e-apostas | 
 Brazil federal police | https://www.gov.br/pf/pt-br/assuntos/noticias | beat
 Brazil Senado noticias | https://www12.senado.leg.br/noticias/ultimas | beat
-Colombia Coljuegos | https://www.coljuegos.gov.co/publicaciones/noticias |
+Colombia Coljuegos | https://www.coljuegos.gov.co/ | 
 Peru MINCETUR | https://www.gob.pe/institucion/mincetur/noticias | beat
-Chile casino regulator | https://www.scj.gob.cl/noticias |
-Argentina Buenos Aires lottery | https://www.loteria.gba.gov.ar/noticias |
-Argentina LOTBA | https://www.loteriadelaciudad.gob.ar/site/noticias |
-Paraguay Conajzar | https://www.conajzar.gov.py/noticias |
-Mexico SEGOB prensa | https://www.gob.mx/segob/archivo/prensa | beat
-Uruguay casinos | https://www.casinos.gub.uy/ |
+Chile casino regulator | https://www.scj.gob.cl/noticias | 
+Argentina Buenos Aires lottery | https://www.loteria.gba.gov.ar/ | 
+Argentina LOTBA | https://www.loteriadelaciudad.gob.ar/site/noticias | 
+Mexico SEGOB prensa | https://www.gob.mx/segob/ | beat
 
 # ---------- Canada
-Ontario AGCO | https://www.agco.ca/en/news |
-Ontario AGCO bulletins | https://www.agco.ca/en/general/information-bulletins |
-British Columbia BCLC | https://corporate.bclc.com/media-centre/news-releases.html |
-Alberta AGLC | https://aglc.ca/news |
-Canada Competition Bureau | https://www.canada.ca/en/competition-bureau/news.html | beat
+Ontario AGCO | https://www.agco.ca/en/ | 
+Alberta AGLC | https://aglc.ca/news | 
+Canada Competition Bureau | https://www.canada.ca/en/competition-bureau/ | beat
 Canada RCMP | https://rcmp.ca/en/news | beat
 Canada FINTRAC | https://fintrac-canafe.canada.ca/new-neuf/1-eng | beat
 
 # ---------- United States: federal
-FinCEN | https://www.fincen.gov/news-room/news | beat
-FTC press | https://www.ftc.gov/news-events/news/press-releases | beat
 IRS Criminal Investigation | https://www.irs.gov/compliance/criminal-investigation/criminal-investigation-press-releases | beat
-NIGC | https://www.nigc.gov/news |
 CFPB | https://www.consumerfinance.gov/about-us/newsroom/ | beat
 Homeland Security Investigations | https://www.ice.gov/newsroom | beat
 US Secret Service | https://www.secretservice.gov/newsroom | beat
-CFTC speeches | https://www.cftc.gov/PressRoom/SpeechesTestimony |
-CFTC enforcement actions | https://www.cftc.gov/LawRegulation/EnforcementActions/index.htm |
+CFTC speeches | https://www.cftc.gov/PressRoom/SpeechesTestimony | 
+CFTC enforcement actions | https://www.cftc.gov/LawRegulation/EnforcementActions/index.htm | 
 
 # ---------- United States: state gaming regulators
-Pennsylvania PGCB | https://gamingcontrolboard.pa.gov/news-and-transparency/press-release |
-New York Gaming Commission | https://gaming.ny.gov/press-releases |
-Massachusetts Gaming Commission | https://massgaming.com/news-events/ |
+Pennsylvania PGCB | https://gamingcontrolboard.pa.gov/news-and-transparency/press-release | 
+Massachusetts Gaming Commission | https://massgaming.com/news-events/ | 
 Connecticut consumer protection | https://portal.ct.gov/dcp/news-releases-from-the-department-of-consumer-protection | beat
-Ohio Casino Control Commission | https://casinocontrol.ohio.gov/about/news |
-Maryland Lottery and Gaming | https://www.mdgaming.com/news/ |
-Louisiana Gaming Control Board | https://lgcb.dps.louisiana.gov/ |
-Arizona Department of Gaming | https://gaming.az.gov/news |
-Colorado gaming | https://sbg.colorado.gov/news |
-Tennessee sports wagering council | https://www.tn.gov/swac/news.html |
-Indiana Gaming Commission | https://www.in.gov/igc/newsroom/ |
-Iowa Racing and Gaming | https://irgc.iowa.gov/news |
-Kansas Racing and Gaming | https://www.krgc.ks.gov/ |
-Mississippi Gaming Commission | https://www.msgamingcommission.com/ |
-Missouri Gaming Commission | https://www.mgc.dps.mo.gov/ |
-Florida Gaming Control Commission | https://flgaming.gov/news/ |
-Montana gambling control | https://dojmt.gov/gaming/ |
-West Virginia Lottery | https://wvlottery.com/news/ | beat
-Delaware gaming enforcement | https://dge.delaware.gov/ |
+Ohio Casino Control Commission | https://casinocontrol.ohio.gov/about/news | 
+Maryland Lottery and Gaming | https://www.mdgaming.com/ | 
+Louisiana Gaming Control Board | https://lgcb.dps.louisiana.gov/ | 
+Colorado gaming | https://sbg.colorado.gov/ | 
+Indiana Gaming Commission | https://www.in.gov/igc/newsroom/ | 
+Iowa Racing and Gaming | https://irgc.iowa.gov/ | 
+Mississippi Gaming Commission | https://www.msgamingcommission.com/ | 
+Missouri Gaming Commission | https://www.mgc.dps.mo.gov/ | 
+Florida Gaming Control Commission | https://flgaming.gov/news/ | 
+Montana gambling control | https://dojmt.gov/gaming/ | 
+Delaware gaming enforcement | https://dge.delaware.gov/ | 
 Virginia Lottery | https://www.valottery.com/aboutus/news | beat
-Kentucky racing and gaming | https://khrc.ky.gov/newstatic_Info.aspx?static_ID=694 |
+Kentucky racing and gaming | https://khrc.ky.gov/newstatic_Info.aspx?static_ID=694 | 
 Rhode Island Lottery | https://www.rilot.com/en-us/about-us/news.html | beat
-Wyoming Gaming Commission | https://gaming.wyo.gov/ |
-California gambling control | https://oag.ca.gov/gambling |
-California Gambling Control Commission | https://www.cgcc.ca.gov/ |
+Wyoming Gaming Commission | https://gaming.wyo.gov/ | 
+California gambling control | https://oag.ca.gov/gambling | 
+California Gambling Control Commission | https://www.cgcc.ca.gov/ | 
 Oklahoma AG | https://oklahoma.gov/oag/news/newsroom.html | beat
-Minnesota gambling enforcement | https://dps.mn.gov/divisions/age/news |
-Maine gambling control | https://www.maine.gov/dps/gamb-control/ |
+Minnesota gambling enforcement | https://dps.mn.gov/divisions/age/ | 
+Maine gambling control | https://www.maine.gov/dps/gamb-control/ | 
 
 # ---------- United States: attorneys general
 Texas AG | https://www.texasattorneygeneral.gov/news/releases | beat
 Michigan AG | https://www.michigan.gov/ag/news/press-releases | beat
 Arizona AG | https://www.azag.gov/press-releases | beat
 Connecticut AG | https://portal.ct.gov/ag/press-releases | beat
-Massachusetts AG | https://www.mass.gov/orgs/office-of-the-attorney-general/news | beat
 New Jersey AG | https://www.njoag.gov/category/press-release/ | beat
 Ohio AG | https://www.ohioattorneygeneral.gov/Media/News-Releases | beat
-Illinois AG | https://illinoisattorneygeneral.gov/news/ | beat
+Illinois AG | https://illinoisattorneygeneral.gov/news-room/ | beat
 Pennsylvania AG | https://www.attorneygeneral.gov/taking-action/ | beat
 Washington AG | https://www.atg.wa.gov/news/news-releases | beat
 Minnesota AG | https://www.ag.state.mn.us/Office/Communications/ | beat
@@ -194,12 +146,10 @@ Mississippi AG | https://attorneygenerallynnfitch.com/news/ | beat
 Utah AG | https://attorneygeneral.utah.gov/news/ | beat
 Nebraska AG | https://ago.nebraska.gov/news | beat
 Alabama AG | https://www.alabamaag.gov/news/ | beat
-West Virginia AG | https://ago.wv.gov/pressroom/ | beat
-New York DFS | https://www.dfs.ny.gov/reports_and_publications/press_releases | beat
+West Virginia AG | https://ago.wv.gov/ | beat
 
 # ---------- Integrity and industry bodies
-IBIA betting integrity | https://ibia.bet/news/ |
-ESIC esports integrity | https://esic.gg/news/ |
+IBIA betting integrity | https://ibia.bet/ | 
 ITIA tennis integrity | https://www.itia.tennis/news/ | beat
-Kalshi blog | https://kalshi.com/blog |
-Polymarket news | https://news.polymarket.com/archive |
+Kalshi blog | https://news.kalshi.com/ | 
+Polymarket news | https://news.polymarket.com/archive | 
