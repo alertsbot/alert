@@ -479,6 +479,7 @@ def load_wallets(cfg, state, base_dir="."):
 ETHERSCAN_CHAIN = {"eth": 1, "polygon": 137, "bsc": 56, "arbitrum": 42161, "base": 8453, "optimism": 10}
 NATIVE_IS_ETH = {"eth", "arbitrum", "base", "optimism"}
 BALANCE_OF = "0x70a08231"
+RPC_BATCH = {}  # chain -> requests per batch, lowered when a node answers 413
 
 
 def wallets_usd_rpc(http, chain, addresses, eth_usd):
@@ -493,16 +494,29 @@ def wallets_usd_rpc(http, chain, addresses, eth_usd):
             calls.append((a, tok, {"method": "eth_call", "params": [{"to": tok, "data": BALANCE_OF + pad(a)[2:]}, "latest"]}))
     out = {a: [0.0, {}] for a in addresses}
     bad = set()
-    for k in range(0, len(calls), 45):
-        chunk = calls[k:k + 45]
+    size, k, tries = RPC_BATCH.get(chain, 45), 0, 0
+    while k < len(calls):
+        chunk = calls[k:k + size]
         body = [dict(c, jsonrpc="2.0", id=i) for i, (_, _, c) in enumerate(chunk)]
-        r = http.post(RPC[chain], json=body, timeout=15)
-        r.raise_for_status()
-        got = {x.get("id"): x for x in r.json()} if isinstance(r.json(), list) else {}
+        got = None
+        try:
+            r = http.post(RPC[chain], json=body, timeout=15)
+            if r.status_code == 413 and size > 5:
+                size = RPC_BATCH[chain] = max(5, size // 3)  # this node takes smaller batches: remembered for the run
+                continue
+            if r.status_code == 429 and tries < 2:
+                tries += 1
+                time.sleep(1.5 * tries)
+                continue
+            r.raise_for_status()
+            got = {x.get("id"): x for x in r.json()} if isinstance(r.json(), list) else {}
+        except Exception as e:
+            log(f"wallet rpc {chain}: {e}")
+        k, tries = k + len(chunk), 0
         for i, (a, tok, _) in enumerate(chunk):
-            x = got.get(i)
+            x = (got or {}).get(i)
             if not x or "result" not in x:
-                bad.add(a)
+                bad.add(a)  # no reading is never treated as an empty wallet
                 continue
             try:
                 raw = int(x["result"], 16) if x["result"] not in ("0x", "", None) else 0

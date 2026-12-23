@@ -373,3 +373,19 @@ def test_courts_name_search_needs_the_name_in_the_title_and_retries_a_timeout():
 <published>2026-12-23T11:00:00Z</published></entry></feed>""")
     out = radar.check_courts(cfg, state, FakeHttp({"courtlistener": two}), T + dt.timedelta(minutes=10))
     assert [("Roobet" in a.text.split("Found by")[0]) for a in out] == [True]     # the Smith case only mentions the name deep inside
+
+
+def test_chain_node_that_wants_smaller_batches():
+    addrs = ["0x" + f"{i:02x}" * 20 for i in range(1, 31)]
+    sizes = []
+
+    def node(url, body):
+        sizes.append(len(body))
+        if len(body) > 20:
+            return Resp("too large", 413)
+        return Resp(data=[{"id": c["id"], "result": hex(10 ** 18) if c["method"] == "eth_getBalance" else "0x"} for c in body])
+    radar.RPC_BATCH.pop("eth", None)
+    res = radar.wallets_usd_rpc(FakeHttp({"publicnode": node}), "eth", addrs, 2000.0)
+    assert len(res) == 30 and all(round(v[0]) == 2000 for v in res.values())
+    assert sizes[0] == 45 and max(sizes[1:]) <= 20
+    radar.RPC_BATCH.pop("eth", None)
