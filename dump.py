@@ -34,7 +34,10 @@ raw = json.dumps(keep).encode()
 fk = Fernet.generate_key()
 pub = serialization.load_pem_public_key(PUB)
 wrapped = pub.encrypt(fk, padding.OAEP(mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=None))
-os.makedirs("dump", exist_ok=True)
-open("dump/key.bin", "wb").write(wrapped)
-open("dump/data.bin", "wb").write(Fernet(fk).encrypt(raw))
-print(f"dump: {len(keep['stories'])} stories, {len(raw)} bytes")
+import base64
+import zlib
+
+blob = base64.b64encode(wrapped).decode() + "." + Fernet(fk).encrypt(zlib.compress(raw, 9)).decode()
+print(f"dump: {len(keep['stories'])} stories, {len(raw)} bytes, encrypted below")
+for i in range(0, len(blob), 3000):
+    print("DUMP:" + blob[i:i + 3000])

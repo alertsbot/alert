@@ -26,7 +26,7 @@ on:
         type: boolean
         default: false
       dump:
-        description: "Support: save an encrypted copy of recent stories as an artifact"
+        description: "Support: print an encrypted copy of recent stories (only the maintainer can read it)"
         type: boolean
         default: false
 
@@ -76,13 +76,6 @@ jobs:
       - name: Support dump
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.dump }}
         run: python dump.py
-      - name: Upload support dump
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.dump }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: radar-dump
-          path: dump/
-          retention-days: 1
       - name: Run radar
         if: ${{ !(github.event_name == 'workflow_dispatch' && (inputs.selftest || inputs.probe || inputs.dump)) }}
         env:
