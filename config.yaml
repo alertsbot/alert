@@ -38,6 +38,8 @@ digest:
   memory_days: 14            # how long a real story is remembered, so a late re-report is recognised as old news
   max_recent: 8              # lines in LAST 48 HOURS
   max_week: 5                # lines in EARLIER THIS WEEK
+  rank_pool: 36              # how many of the strongest stories of the last 48 hours are ranked for each digest
+  max_register_lines: 2      # licence register lines for small, unknown sites per digest; the rest are counted in the footer
   min_score: 40              # AI score needed to be listed at all
   week_min_score: 60         # older stories need this score, or new coverage in the last 48h
   instant_min_score: 85      # AI score for a news story to break through as BREAKING
@@ -45,6 +47,7 @@ digest:
   lead_min_score: 70         # a new story scoring this or more goes out at once in a quiet "New lead" message
                              # (no sound, up to max_leads_per_day) instead of waiting for the digest. 0 = off
   max_leads_per_day: 12
+  ripe_hours: 6              # a story that becomes ready later (date confirmed, a proper outlet joins) can still be sent as a lead this long
   # MUTE: a story you never want to see again. Any alert whose text contains one of these phrases
   # (any case) is dropped everywhere: breaking, leads and digests.
   mute: ["agents of 1xbet arrested", "1xbet agents arrested"]

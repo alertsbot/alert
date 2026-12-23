@@ -3039,9 +3039,14 @@ def add_to_stories(state, items, t, keep_hours=48, low_cap=65):
             if match["first"] != iso(t):
                 match["bumped"] = iso(t)  # an older story got news this run
             match["urgent"] = match["urgent"] or it["urgent"]
-            src = news_parts(it["text"])[1].split(" · ")[0] if sig[0] == "news" else ""
+            src = src_of(it["text"]) if sig[0] == "news" else ""
             if src and src not in match.setdefault("also", []):
                 match["also"].append(src)
+            if match["check"] in ("news", "outlets") and it.get("old_article") and not date_settled(match):
+                # the same article, and this copy of it could be read: it is old
+                match["old_article"], match["ai_keep"], match["urgent"] = it["old_article"], "report", False
+                match["ai_score"] = min(match.get("ai_score") or 0, 15)
+                match.pop("date_unsure", None)
             if match["check"] in ("news", "outlets") and not match.get("old_article") and not it.get("old_article"):
                 # a later source can settle what the first one left open: a confirmed date, or a proper
                 # outlet behind a story first seen on a site that rewrites others
@@ -3119,6 +3124,7 @@ def merge_same_wallet(stories):
     return out
 
 
+LANG_SET = set()  # filled below: every language label a headline can carry
 LANG_NAMES = {"es": "Spanish", "pt": "Portuguese", "it": "Italian", "de": "German", "fr": "French", "nl": "Dutch",
               "cs": "Czech", "sk": "Slovak", "pl": "Polish", "tr": "Turkish", "ru": "Russian", "uk": "Ukrainian",
               "th": "Thai", "ja": "Japanese", "ko": "Korean", "zh-CN": "Chinese", "zh-TW": "Chinese", "zh": "Chinese",
@@ -3126,6 +3132,7 @@ LANG_NAMES = {"es": "Spanish", "pt": "Portuguese", "it": "Italian", "de": "Germa
               "he": "Hebrew", "sv": "Swedish", "no": "Norwegian", "da": "Danish", "fi": "Finnish", "el": "Greek",
               "ro": "Romanian", "hu": "Hungarian", "bg": "Bulgarian", "hr": "Croatian", "sr": "Serbian", "lt": "Lithuanian",
               "lv": "Latvian", "et": "Estonian", "sl": "Slovenian", "fa": "Persian", "ka": "Georgian"}
+LANG_SET.update(LANG_NAMES.values())
 FOREIGN_HINT = re.compile(r"\b(de|la|el|los|las|del|que|para|con|una|por|und|der|die|das|mit|für|ist|le|les|des|est|une|pour|dans|na|se|je|za|ve|od|il|della|che|per|em|os|ao|um|não|het|een|van|og|på|och|att)\b", re.I)
 EN_HINT = re.compile(r"\b(the|of|and|to|in|for|on|with|is|after|over|says|from)\b", re.I)
 
@@ -3277,6 +3284,14 @@ def cut(text, limit):
     return text if len(text) <= limit else text[:limit - 1].rsplit(" ", 1)[0].rstrip(",;:") + "…"
 
 
+def src_of(text):
+    """The outlet named in a news item ("" when it names none: a language label or a date is not an outlet)."""
+    src = news_parts(text)[1].split(" · ")[0].strip()
+    if not src or src in LANG_SET or re.fullmatch(r"\d{1,2} \w{3}|[a-z]{2}(-[A-Za-z]{2,4})?", src):
+        return ""
+    return src
+
+
 def src_norm(name):
     """One spelling per outlet: "Decrypt", "decrypt.co" and "www.decrypt.co" are the same source."""
     n = re.sub(r"^(https?://)?((www|m|amp|news|[a-z]{2})\.)?(?=[^.]+\.[^.]+)", "", (name or "").strip().lower())
@@ -3322,7 +3337,7 @@ def disp(s, limit=130):
         also, had = [], own_keys(s)
         for a in s.get("also", []):
             k = src_keys(a)
-            if not NON_LATIN.search(a) and k and not (k & had):
+            if not NON_LATIN.search(a) and a not in LANG_SET and k and not (k & had):
                 also.append(a)
             had |= k
         if also:
@@ -3457,7 +3472,7 @@ def format_sections(cfg, stories, limit):
             arrow = f' <a href="{esc(link)}">↗</a>' if link else ""
             more = s.get("_more") or []
             if more:
-                srcs = [news_parts(m["text"])[1].split(" · ")[0] for m in more]
+                srcs = [src_of(m["text"]) for m in more]
                 meta = (meta + " · " if meta else "") + f"+{len(more)} more on this: " + ", ".join(x for x in srcs if x)[:80]
             if title == "News":
                 lines.append(f"• <b>{esc(head)}</b>" + (f"\n   <i>{esc(meta)}</i>{arrow}" if meta else arrow))
@@ -3518,9 +3533,13 @@ def more_note(s):
     more = s.get("_more") or []
     if not more:
         return ""
-    srcs = [news_parts(m["text"])[1].split(" · ")[0] for m in more]
-    srcs = [x for x in srcs if x and not NON_LATIN.search(x)]
-    return f"+{len(more)} more on this" + (": " + ", ".join(x for x in srcs if x)[:60] if any(srcs) else "")
+    srcs = list(dict.fromkeys(x for x in (src_of(m["text"]) for m in more) if x and not NON_LATIN.search(x)))
+    names = ""
+    for x in srcs:  # whole names only, as many as fit
+        if len(names) + len(x) + 2 > 60:
+            break
+        names += (", " if names else "") + x
+    return f"+{len(more)} more on this" + (": " + names if names else "")
 
 
 def item_block(cfg, s, tz=None, full=True):
@@ -4135,7 +4154,7 @@ def ai_review(cfg, http, items, state=None):
             it["urgent"], it["minor"] = False, True  # drop: fluff
     for it, target in dups:
         it["urgent"], it["minor"], it["ai_keep"] = False, True, "dup"
-        src = news_parts(it["text"])[1].split(" · ")[0]
+        src = src_of(it["text"])
         if src and src not in target.setdefault("also", []):
             target["also"].append(src)
     if misfit:
@@ -4827,10 +4846,18 @@ def ai_digest_summary(cfg, http, top48, week):
                              "properties": {"summary": {"type": "string"}}}}
     try:
         got = ai_call_tool(http, key, acfg, system, user, tool, max_tokens=600)
-        txt = re.sub(r"\s*[—–]\s*", ", ", str(got.get("summary") or "")).strip()
+        txt = re.sub(r"\s+", " ", re.sub(r"\s*[—–]\s*", ", ", str(got.get("summary") or ""))).strip()
         if not txt:
             print("digest: summary empty")
-        return cut(txt, 480) if txt else "⚠️ AI summary came back empty"
+            return ""  # no summary block this time; the list below is complete without it
+        if len(txt) > 520:  # never cut inside a sentence: keep the sentences that fit
+            kept = ""
+            for sent in re.split(r"(?<=[.!?])\s+", txt):
+                if len(kept) + len(sent) + 1 > 520:
+                    break
+                kept += (" " if kept else "") + sent
+            txt = kept or cut(txt, 520)
+        return txt
     except Exception as e:
         log(f"aisummary: {type(e).__name__}")
         code = getattr(getattr(e, "response", None), "status_code", "")
@@ -5059,8 +5086,8 @@ def format_digest(cfg, state, http, t):
             h = head_stems(s.get("line") or s["text"])
             twin = next((u for u, hu in heads if same_headline(h, hu)), None)
             if twin is not None:
-                src = news_parts(s["text"])[1].split(" · ")[0]
-                if src and src not in twin.setdefault("also", []) and src != news_parts(twin["text"])[1].split(" · ")[0]:
+                src = src_of(s["text"])
+                if src and src not in twin.setdefault("also", []) and src != src_of(twin["text"]):
                     twin["also"].append(src)
                 continue
             heads.append((s, h))
@@ -5109,7 +5136,7 @@ def format_digest(cfg, state, http, t):
         for s in pr + pw:
             if s.get("ddup"):
                 tgt = next((x for x in pr + pw if id(x) == s["ddup"]), None)
-                src = news_parts(s["text"])[1].split(" · ")[0]
+                src = src_of(s["text"])
                 if tgt is not None and src and src not in tgt.setdefault("also", []):
                     tgt["also"].append(src)
         # one entry per event: items whose story words match a higher-scored item are merged into it
@@ -5125,8 +5152,8 @@ def format_digest(cfg, state, http, t):
                 s["follows"] = True
             else:
                 s["ddup"] = id(twin)
-                src = news_parts(s["text"])[1].split(" · ")[0]
-                if src and src not in twin.setdefault("also", []) and src != news_parts(twin["text"])[1].split(" · ")[0]:
+                src = src_of(s["text"])
+                if src and src not in twin.setdefault("also", []) and src != src_of(twin["text"]):
                     twin["also"].append(src)
         keep = lambda s: s.get("dscore") is not None and not s.get("ddup")
         recent = [s for s in pr if keep(s) and s["dscore"] >= dcfg.get("min_score", 40)]

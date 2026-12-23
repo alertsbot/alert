@@ -10,7 +10,9 @@ languages, and messages you on Telegram. Runs every 5 minutes on GitHub for free
   going down, a gambling hack, or a news story the AI scores 85+ (police, regulator, hack). At most 8 a day.
 - **📡 New lead**: a quiet message (no sound) the moment a new story scores 70 or more, so you see it within
   minutes instead of at the next digest. Up to 12 a day. Each story is sent once: later reports of the same event
-  are added to it as extra sources. Switch off with `digest.lead_min_score: 0`.
+  are added to it as extra sources. A story that only becomes ready later (its date is confirmed a few minutes
+  after it was found, or a proper outlet picks up what a small site had first) is sent then, for up to 6 hours
+  (`digest.ripe_hours`). Switch off with `digest.lead_min_score: 0`.
 - **🛰 Digest** at 08:00, 12:00, 16:00 and 20:00 (Madrid):
   1. a 2 to 3 sentence AI summary of what matters,
   2. **LAST 48 HOURS**: up to 8 stories, ranked, one line each with its date, source, "+N more sources", 🆕 if new since
@@ -19,7 +21,15 @@ languages, and messages you on Telegram. Runs every 5 minutes on GitHub for free
      story, ⚠️ date not confirmed. A story keeps the score it was first shown with,
   3. **EARLIER THIS WEEK**: up to 5 older stories that got new coverage or are big,
   4. one footer line counting the routine stuff (small sites down, wallet moves, freezes, filtered items) and any
-     warning (AI check failing, a data feed broken, many sites down at once = our network).
+     warning (AI check failing, a data feed broken, many sites down at once = our network, a chain watcher that
+     fell behind and what it could not read).
+
+The digest ranks the 36 strongest stories of the last 48 hours (`digest.rank_pool`) and lists the best 8. "Urgent"
+only breaks a tie between equal scores. A register that changes many small licences on one day gets two lines at
+most (`digest.max_register_lines`); the rest are counted in the footer.
+
+If a step of the radar fails three cycles in a row, a short **⚠️ Radar needs a look** message says so (at most
+one every 6 hours). A failing step is skipped and the rest of the cycle still runs and saves.
 
 Routine casino wallet moves (a hot wallet sending $1M) are never listed: on-chain only shows up when it points to a hack
 or drain. A burst of "deposits collapsed" across many casinos on the same day is treated as our data feed breaking.
@@ -41,13 +51,20 @@ date, and a date in the address wins), and has the AI read the opening lines for
 Older than 4 days: dropped to the bottom. Date not found: listed with ⚠️, capped at 69, never BREAKING. An outlet
 caught re-listing old stories twice is remembered for 45 days and its items start capped. Settings: `news.date_*`.
 
+Many news sites refuse cloud servers, so a page cannot always be opened. Then a date written in the article's
+address counts, and so does company: when three different outlets carry the same event within two days, or a
+later outlet's article can be read and is fresh, the warning is removed and the story gets back the score it had.
+
 ### What never rings
 
 - **A wallet balance falling.** Hot wallets are swept every day, so a single wallet dropping is never BREAKING and
   is not listed. A suspect or parked wallet moving money rings only from $500,000 (`digest.onchain_instant_min_usd`).
-- **News FairGambling already published.** An item that repeats one of our own recent headlines is capped at 30.
-- **Commentary.** "What it means", explainers and opinion pieces about known news are capped at 55 and never sent
-  as a lead.
+- **News FairGambling already published.** An item that repeats one of our own recent headlines is capped at 30
+  and not listed. It comes through only when the AI sees a new step and the headline names one ours does not have
+  (charged, fined, banned, sued...). When only the AI sees a new step it is listed at 55 or less with ✅ on FG and
+  never sent as a lead. Our headlines are read again at every digest.
+- **Commentary.** "What it means", explainers, "alternatives" lists and opinion pieces are capped at 55 and never
+  sent as a lead, whatever the AI calls them.
 - **Content farms.** Sites in `news.low_trust` are listed at 65 or less and never sent as a lead on their own.
 - **Anything without a confirmed date.** No BREAKING and no lead until the article's publish date is read.
 - **Muted stories.** A phrase in `digest.mute` drops every alert that contains it.
@@ -109,6 +126,8 @@ Everything else (big win payouts, fines, lawsuits, new licences) goes in the upd
 | **telegram** | public Telegram channels (casino announcements, ZachXBT, Lookonchain, PeckShield, CertiK, Cyvers, SlowMist and other hack trackers) | casino channel posts maintenance/withdrawal/hack words; tracker posts a gambling story |
 | **forum** | BitcoinTalk scam + gambling boards, every run (through the Ninjastic archive when BitcoinTalk shows a bot check) | new scam thread naming a casino; repeats |
 | **pages** | **about 150 official pages in 55 countries**, read in rotation several times an hour: gambling regulators (UK, Ireland, Malta, Isle of Man, Alderney, Jersey, Sweden, Denmark, Norway, Germany, Belgium, France, Switzerland, Italy, Spain, Greece, Cyprus, Latvia, Ukraine, Curaçao, Anjouan, Kahnawake, Ontario, Alberta, Victoria, NSW, Philippines, South Korea, Japan, South Africa, Nigeria, Ghana, Uganda, Tanzania, Brazil, Colombia, Chile, Argentina), 25 US state gaming boards, 20 US attorneys general, CFTC, IRS-CI, and police, prosecutors and tax crime units (Eurojust, UK NCA, FIOD, Guardia Civil, Guardia di Finanza, AFP, ICAC, India ED, Brazil federal police and more). The hand-tuned ones are in `config.yaml`, the long list in `pages_global.txt` (one line each) | any new item on a regulator's page; on a general body's page only items with a gambling word (in 30 languages) or a watched brand |
+
+The free public nodes only search their latest ~10,000 blocks. If the radar is off for longer than that covers (about an hour on BNB Chain, a day on Ethereum), the chain watcher resumes at the oldest block it can still read and the digest footer says how much it could not read. Arbitrum logs are read from the chain's own public node (the free node no longer serves them). A chain whose node stops answering for 6 hours shows up as a warning in the digest.
 
 A host that refuses the server five times in a row is left alone for 6 hours instead of slowing every run.
 Every digest names any source that has read nothing for 6 hours, so a blind spot is never silent.
