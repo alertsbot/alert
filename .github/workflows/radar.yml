@@ -20,13 +20,17 @@ on:
         description: "Only test that the AI scores the same stories the same way twice"
         type: boolean
         default: false
+      probe:
+        description: "Only test which sources answer from here (counts only)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
   actions: write   # lets the job start the next one
 
 concurrency:
-  group: ${{ inputs.selftest && 'radar-selftest' || 'radar' }}   # a self-test never waits for, or replaces, the running job
+  group: ${{ inputs.probe && 'radar-probe' || inputs.selftest && 'radar-selftest' || 'radar' }}   # a self-test never waits for, or replaces, the running job
   cancel-in-progress: false
 
 jobs:
@@ -57,11 +61,14 @@ jobs:
           path: state.json
           key: radar-state-${{ github.run_id }}
           restore-keys: radar-state-
+      - name: Probe
+        if: github.event_name == 'workflow_dispatch' && inputs.probe
+        run: python probe.py
       - name: Self-test
-        if: github.event_name == 'workflow_dispatch' && inputs.selftest
+        if: github.event_name == 'workflow_dispatch' && inputs.selftest && !inputs.probe
         run: python radar.py --selftest
       - name: Run radar
-        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.selftest) }}
+        if: ${{ !(github.event_name == 'workflow_dispatch' && (inputs.selftest || inputs.probe)) }}
         env:
           FIRST_DIGEST: ${{ github.event_name == 'workflow_dispatch' && inputs.digest && '1' || '' }}
           MINUTES: ${{ inputs.minutes || 55 }}
@@ -78,13 +85,13 @@ jobs:
             if [ $left -gt 0 ] && [ $((SECONDS + left)) -lt $end ]; then sleep $left; fi
           done
       - name: Save state
-        if: ${{ always() && !(github.event_name == 'workflow_dispatch' && inputs.selftest) }}
+        if: ${{ always() && !(github.event_name == 'workflow_dispatch' && (inputs.selftest || inputs.probe)) }}
         uses: actions/cache/save@v4
         with:
           path: state.json
           key: radar-state-${{ github.run_id }}
       - name: Start the next job
-        if: ${{ !cancelled() && !(github.event_name == 'workflow_dispatch' && inputs.selftest) }}
+        if: ${{ !cancelled() && !(github.event_name == 'workflow_dispatch' && (inputs.selftest || inputs.probe)) }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh api -X POST repos/${{ github.repository }}/actions/workflows/radar.yml/dispatches -f ref=${{ github.ref_name }} -f 'inputs[digest]=false' -f 'inputs[selftest]=false' -f 'inputs[minutes]=55'
