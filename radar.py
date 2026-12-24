@@ -4275,14 +4275,21 @@ def ai_call_tool(http, key, acfg, system, user, tool, max_tokens=None, lists=("i
     body = {"model": model, "max_tokens": max_tokens or acfg.get("max_tokens", 8000),
             "system": _system(system, acfg.get("cache_1h", True)), "messages": [{"role": "user", "content": user}],
             "tools": [tool], "tool_choice": {"type": "auto"} if "forced:" + model in AI_OFF else {"type": "tool", "name": tool["name"]}}
+    if body["tool_choice"]["type"] == "auto":
+        body["messages"][0]["content"] = user + f"\n\nAnswer by calling the {tool['name']} tool."
     js = ai_post(http, key, body, time_left(120 if big else 90))
+    if body["tool_choice"]["type"] == "auto" and not user.endswith(" tool."):
+        body["messages"][0]["content"] = user + f"\n\nAnswer by calling the {tool['name']} tool."  # forced use was just refused
+        if not any(c.get("type") == "tool_use" for c in js.get("content", [])):
+            _track(acfg, js, big)
+            js = ai_post(http, key, body, time_left(120 if big else 90))
     _track(acfg, js, big)
     if js.get("stop_reason") == "max_tokens":
         raise ValueError("answer cut off (max_tokens)")
     for c in js.get("content", []):
         if c.get("type") == "tool_use":
             return tool_items(c.get("input"), lists)
-    raise ValueError("no tool answer")
+    raise ValueError("no tool answer (" + str(js.get("stop_reason")) + ")")
 
 
 def tool_items(inp, lists=("items",)):
@@ -5948,7 +5955,8 @@ def fg_index(cfg, http, state, t):
     thread on the Rollbit Plinko payout). "recent" is the newest 60 headlines, "all" every headline, "fresh"
     the ones of the last ten days: the stories other outlets are still catching up on."""
     st = state.setdefault("fg_index", {})
-    if st.get("at") and st.get("v") == 2 and t - parse_iso(st["at"]) < dt.timedelta(hours=3):
+    if st.get("at") and st.get("v") == 2 and t - parse_iso(st["at"]) < dt.timedelta(hours=3) \
+            and any(r.get("fg") for r in state.get("ledger", [])):
         return st.get("slugs", [])
     dcfg = cfg.get("digest", {}) or {}
     slugs = set(st.get("slugs", []))
@@ -6328,9 +6336,9 @@ def ai_gate(cfg, http, state, s, t):
             dict.fromkeys(cfg.get("wallet_brands", []) + (cfg.get("forum", {}) or {}).get("brands", [])))[:3000]) + GATE_NOTE
         user = (f"TODAY: {t:%Y-%m-%d, %H:%M} UTC\n\nKNOWN STORIES\n{known}\n\nITEM\n" + judge_row(1, "r00001", s, cands).split(". ", 1)[1]
                 + f"\n   first answer: relevance {v.get('rel', v.get('relevance'))}, tier {v.get('tier')}, {s.get('link') or 'new_event'}, line: {s.get('line') or ''}")
-        d = ai_call_tool(http, key, acfg, system, user, GATE_TOOL, max_tokens=3000, lists=(), model=big_model(cfg))
+        d = ai_call_tool(http, key, acfg, system, user, GATE_TOOL, max_tokens=6000, lists=(), model=big_model(cfg))
     except Exception as e:
-        log(f"aigate: {type(e).__name__}")
+        log(f"aigate/{type(e).__name__}{getattr(getattr(e, 'response', None), 'status_code', '')}: {str(e)[:60] if isinstance(e, ValueError) else ''}")
         s["ai_score"], s["ai_keep"], s["urgent"] = min(s.get("ai_score") or 0, 84), "update", False
         return False
     v.update({k: d.get(k) for k in ("relevance", "gambling_link", "tier", "nudge")})
@@ -6387,9 +6395,9 @@ def ai_editor(cfg, http, new, steps):
     user = ("NEW\n" + ("\n".join(row(i, s, "n") for i, s in enumerate(new, 1)) or "(none)")
             + "\n\nDEVELOPING\n" + ("\n".join(row(i, s, "d") for i, s in enumerate(steps, 1)) or "(none)"))
     try:
-        d = ai_call_tool(http, key, acfg, EDITOR_SYSTEM, user, EDITOR_TOOL, max_tokens=3000, lists=("fold",), model=big_model(cfg))
+        d = ai_call_tool(http, key, acfg, EDITOR_SYSTEM, user, EDITOR_TOOL, max_tokens=6000, lists=("fold",), model=big_model(cfg))
     except Exception as e:
-        log(f"aieditor: {type(e).__name__}")
+        log(f"aieditor/{type(e).__name__}{getattr(getattr(e, 'response', None), 'status_code', '')}: {str(e)[:60] if isinstance(e, ValueError) else ''}")
         return {}
     txt = re.sub(r"\s+", " ", re.sub(r"\s*[—–]\s*", ", ", str(d.get("summary") or ""))).strip()
     if len(txt) > 520:
