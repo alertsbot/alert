@@ -1202,3 +1202,14 @@ def test_no_credit_holds_the_news_and_says_so_once(monkeypatch, capsys):
     http = FakeHttp({"api.anthropic.com": fake_ai({"orbit": CASE["orbit casino hacked"]}), "example": FRESH, "fairgambling.com": Resp("", 404)})
     radar.deliver(CFG, state, http, [], T + dt.timedelta(minutes=30), True)
     assert not state.get("ai_error") and not state["ai_queue"] and "BREAKING" in capsys.readouterr().out and "credit_told" not in state
+
+
+def test_poland_blocklist_tells_the_first_time_a_brand_is_blocked():
+    reg = lambda doms: "<Rejestr>" + "".join(f"<PozycjaRejestru><Lp>{i}</Lp><AdresDomeny>{d}</AdresDomeny><DataWpisu>2026-12-09T10:00:00</DataWpisu></PozycjaRejestru>"
+                                             for i, d in enumerate(doms)) + "</Rejestr>"
+    filler = [f"randomsite{i}.com" for i in range(1200)]
+    regs = {}
+    assert radar.poland_blocklist(CFG, regs, FakeHttp({"hazard.mf.gov.pl": Resp(reg(filler + ["stake360.org", "mistakes.net"]))}), T) == []
+    assert regs["poland"]["brands"] == ["stake"]
+    got = radar.poland_blocklist(CFG, regs, FakeHttp({"hazard.mf.gov.pl": Resp(reg(filler + ["stake360.org", "stake777.com", "roobet-pl.com"]))}), T)
+    assert len(got) == 1 and "ROOBET" in got[0].text and "roobet-pl.com" in got[0].text

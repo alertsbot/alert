@@ -1056,6 +1056,41 @@ def parse_cga(text):
             "app": g("app").lower(), "domains": doms}
 
 
+BLOCK_BRANDS = ["stake", "roobet", "shuffle", "rainbet", "rollbit", "bcgame", "bc.game", "gamdom", "duelbits", "metawin", "yeet", "goated",
+                "thrill", "winna", "gamba", "razed", "500casino", "cloudbet", "betfury", "bitcasino", "sportsbet", "polymarket", "kalshi",
+                "1xbet", "betpanda", "bitstarz", "fortunejack", "thunderpick", "csgoroll", "chips.gg", "housebets", "bluff", "dicey"]
+
+
+def poland_blocklist(cfg, regs, http, t):
+    """Poland's finance ministry publishes the gambling domains it orders internet providers to block, as one
+    file. Mirrors of the same brands are added all the time, so only the first appearance of a watched brand
+    is news: the day a country starts blocking it."""
+    body = http.get("https://hazard.mf.gov.pl/api/Register", retry=False, timeout=35).text
+    rows = re.findall(r"<AdresDomeny>\s*([^<\s]+)\s*</AdresDomeny>(?:(?!<AdresDomeny>).)*?<DataWpisu>\s*([^<]+?)\s*</DataWpisu>", body, re.S)
+    if len(rows) < 1000:
+        raise ValueError("register not read")
+    st = regs.setdefault("poland", {})
+    first = not st.get("brands")
+    seen = set(st.get("brands") or [])
+    found = {}
+    for dom, day in rows:
+        label = dom.lower().split("/")[0]
+        for b in BLOCK_BRANDS:
+            if b in label and (len(b) > 5 or re.search(r"(^|[^a-z])" + re.escape(b) + r"([^a-z]|$)|^" + re.escape(b), label)):
+                found.setdefault(b, (dom, day[:10]))
+    alerts = []
+    for b, (dom, day) in sorted(found.items()):
+        if b in seen:
+            continue
+        seen.add(b)
+        if not first:
+            alerts.append(Alert(HIGH, "register", f"reg:pl:{b}", f"POLAND BLOCKS A {b.upper()} DOMAIN: {dom} was added to the finance ministry's "
+                                f"register of illegal gambling domains ({day}); internet providers must block it. First {b} domain on that list. "
+                                "https://hazard.mf.gov.pl/"))
+    st["brands"], st["n"], st["at"] = sorted(seen), len(rows), iso(t)
+    return alerts
+
+
 def check_registers(cfg, state, http, t, budget=None):
     rcfg = cfg.get("registers", {})
     regs = state.setdefault("registers", {})
@@ -1110,6 +1145,11 @@ def check_registers(cfg, state, http, t, budget=None):
             alerts += diff_register("curacao", {}, {num: rec}, brands, t)
     if cst["next"] == 1 and known_ids:
         cst["seeded"] = True
+    if rcfg.get("poland", True) and due(jobs, "poland", t, rcfg.get("poland_every_minutes", 720)) and not (budget and not budget.ok(40)):
+        try:
+            alerts += poland_blocklist(cfg, regs, http, t)
+        except Exception as e:
+            log(f"poland: {type(e).__name__}")  # tried again at the next turn, half a day on
     return alerts
 
 
