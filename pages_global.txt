@@ -159,3 +159,6 @@ Hungary SZTFH | https://sztfh.hu/hirek/ | beat p=sztfh\.hu/[a-z0-9-]{12,}
 UAE gaming regulator GCGRA | https://www.gcgra.gov.ae/en/news/press-releases/ | p=/news/press-releases/.+
 Nevada Attorney General | https://ag.nv.gov/News/Press_Releases/ | beat p=/News/PR/
 Japan National Police Agency | https://www.npa.go.jp/news/release/index.html | beat p=/news/release/20
+US Treasury press | https://home.treasury.gov/news/press-releases | beat p=/news/press-releases/
+Singapore MAS enforcement | https://www.mas.gov.sg/regulation/enforcement/enforcement-actions | beat p=/regulation/enforcement/enforcement-actions/
+South Australia CBS | https://www.cbs.sa.gov.au/news | beat p=/news/

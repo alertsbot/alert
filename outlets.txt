@@ -554,3 +554,8 @@ https://www.parl.ca/legisinfo/en/bills/rss regulator cc:CA
 https://bills.parliament.uk/rss/allbills.rss regulator cc:GB
 https://api.instatus.com/status/status.polymarket.com/history.rss igaming
 https://www.courtlistener.com/feed/search/?q=Kalshi+OR+Polymarket&type=o&order_by=dateFiled+desc court
+https://www.justice.gov/news/rss?type=press_release&groupname=431&field_component=1971&search_api_language=en&require_all=0 court cc:US
+https://www.justice.gov/news/rss?type=press_release&groupname=421&field_component=1956&search_api_language=en&require_all=0 court cc:US
+https://www.justice.gov/news/rss?type=press_release&groupname=411&field_component=1966&search_api_language=en&require_all=0 court cc:US
+https://www2.ca3.uscourts.gov/recentop/week/recopinions.xml court cc:US
+https://www.sfc.hk/en/RSS-Feeds/Press-releases regulator cc:HK
