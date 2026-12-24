@@ -1,9 +1,9 @@
 # Side tools the runner starts. A tool keeps its own schedule inside: called too early it does nothing.
 tools:
   - name: guide_demand        # which evergreen guide to write or refresh: one ranked list a week
-    every_minutes: 15         # the weekly cycle is spread over a few runs
+    every_minutes: 15         # asked every 15 minutes; it works once a week
     topic: updates
     silent: true
     config:
       schedule: {report_on_first_run: true}
-      limits: {max_requests_per_run: 150}
+      limits: {max_requests_per_run: 0}     # the whole weekly cycle in one run, about 15 minutes
