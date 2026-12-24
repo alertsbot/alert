@@ -4841,14 +4841,15 @@ def fg_describe(http, state, t, per_run=6, days=40):
     now reports."""
     n = 0
     for r in state.get("ledger", []):
-        if not r.get("fg") or r.get("desc") is not None or t - parse_iso(r["first"]) > dt.timedelta(days=days):
+        if not r.get("fg") or not r.get("kind") or r.get("desc") or r.get("desc_n", 0) >= 2 \
+                or t - parse_iso(r["first"]) > dt.timedelta(days=days):
             continue
         if n >= per_run or time.time() > DEADLINE[0] - 60:
             break
         n += 1
-        r["desc"] = ""
+        r["desc_n"] = r.get("desc_n", 0) + 1  # two tries, then the headline has to do
         try:
-            page = http.get(f"https://www.fairgambling.com/{r.get('kind') or 'news'}/{r['slug']}", retry=False, timeout=12).text
+            page = http.get(f"https://www.fairgambling.com/{r['kind']}/{r['slug']}", retry=False, timeout=12).text
             m = re.search(r'<meta[^>]+(?:property="og:description"|name="description")[^>]+content="([^"]{20,600})"', page) or \
                 re.search(r'<meta[^>]+content="([^"]{20,600})"[^>]+(?:property="og:description"|name="description")', page)
             if m:
@@ -6089,7 +6090,7 @@ def fg_index(cfg, http, state, t):
     thread on the Rollbit Plinko payout). "recent" is the newest 60 headlines, "all" every headline, "fresh"
     the ones of the last ten days: the stories other outlets are still catching up on."""
     st = state.setdefault("fg_index", {})
-    if st.get("at") and st.get("v") == 2 and t - parse_iso(st["at"]) < dt.timedelta(hours=3) \
+    if st.get("at") and st.get("v") == 3 and t - parse_iso(st["at"]) < dt.timedelta(hours=3) \
             and any(r.get("fg") for r in state.get("ledger", [])):
         return st.get("slugs", [])
     dcfg = cfg.get("digest", {}) or {}
@@ -6119,7 +6120,7 @@ def fg_index(cfg, http, state, t):
         titles = list(dict.fromkeys(titles))
         st["recent"] = titles[:60]
         if len(titles) >= 20:
-            st["all"], st["fresh"], st["v"] = titles[:500], fresh, 2
+            st["all"], st["fresh"], st["v"] = titles[:500], fresh, 3
         else:
             st.pop("all", None), st.pop("fresh", None)
     return st["slugs"]
