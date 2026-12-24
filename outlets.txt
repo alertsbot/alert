@@ -559,3 +559,9 @@ https://www.justice.gov/news/rss?type=press_release&groupname=421&field_componen
 https://www.justice.gov/news/rss?type=press_release&groupname=411&field_component=1966&search_api_language=en&require_all=0 court cc:US
 https://www2.ca3.uscourts.gov/recentop/week/recopinions.xml court cc:US
 https://www.sfc.hk/en/RSS-Feeds/Press-releases regulator cc:HK
+https://www.justice.gov/news/rss?type=press_release&groupname=361&field_component=1871&search_api_language=en&require_all=0 court cc:US
+https://www.justice.gov/news/rss?type=press_release&groupname=201&field_component=1721&search_api_language=en&require_all=0 court cc:US
+https://www.ca9.uscourts.gov/decisions/opinions/index.xml court cc:US
+https://www.gov.uk/search/policy-papers-and-consultations.atom?keywords=gambling&order=updated-newest regulator igaming cc:GB
+https://www.legislation.gov.uk/new/data.feed regulator cc:GB
+https://www.camara.leg.br/noticias/rss/ultimas-noticias regulator cc:BR

@@ -22,7 +22,7 @@ Cyprus NBA | https://nba.gov.cy/en/news/ |
 Latvia IAUI | https://www.iaui.gov.lv/lv/jaunumi | 
 Estonia tax board | https://www.emta.ee/en | beat
 Poland KAS | https://www.gov.pl/web/kas/aktualnosci | beat
-Czech finance ministry | https://www.mfcr.cz/cs/ministerstvo/media/tiskove-zpravy | beat
+Czech finance ministry | https://mf.gov.cz/cs/ministerstvo/media/tiskove-zpravy | beat
 Ukraine PlayCity | https://playcity.gov.ua/news | 
 Austria finance ministry | https://www.bmf.gv.at/presse/pressemeldungen.html | beat
 UK ASA rulings | https://www.asa.org.uk/codes-and-rulings/rulings.html | beat
