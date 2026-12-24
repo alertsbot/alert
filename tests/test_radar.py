@@ -1213,3 +1213,24 @@ def test_poland_blocklist_tells_the_first_time_a_brand_is_blocked():
     assert regs["poland"]["brands"] == ["stake"]
     got = radar.poland_blocklist(CFG, regs, FakeHttp({"hazard.mf.gov.pl": Resp(reg(filler + ["stake360.org", "stake777.com", "roobet-pl.com"]))}), T)
     assert len(got) == 1 and "ROOBET" in got[0].text and "roobet-pl.com" in got[0].text
+
+
+def test_another_outlet_writing_up_our_own_reporting_is_not_a_lead():
+    """24 Dec 2026: "Curaçao Casino Files leak shows Stake paid $387.7m to affiliates" went out as a lead. It was our own story."""
+    it = {"check": "news", "key": "n:own", "ai_score": 75, "ai_keep": "update", "urgent": False,
+          "text": "[en-US] Curaçao Casino Files leak shows Stake paid $387.7m to affiliates in 2025 - Tribuna.com (24 Dec 2026) https://t.example/x",
+          "facts": {"novelty": "follow_up"}}
+    other = dict(it, key="n:o2", text="[en-US] Stake fined $2m by Curaçao regulator - Tribuna.com (24 Dec 2026) https://t.example/y")
+    radar.apply_caps(CFG, [it, other], {})
+    assert it["ai_score"] == 30 and it["fg_dup"] and other["ai_score"] == 75 and "fg_dup" not in other
+
+
+def test_our_articles_are_described_to_the_judge():
+    state = {}
+    radar.led_fg(state, [("spotlight", "top-10-findings-from-the-leaked-cura-ao-casino-files", "2026-12-18")], T)
+    page = '<html><head><meta property="og:description" content="Stake paid $387.7M to affiliates in 2025, and nine other findings from 40,000 leaked filings."></head></html>'
+    assert radar.fg_describe(FakeHttp({"fairgambling.com/spotlight/top-10": Resp(page)}), state, T) == 1
+    rec = state["ledger"][0]
+    assert "387.7M" in rec["desc"] and "387.7M" in radar.known_line(rec, T) and "published by us" in radar.known_line(rec, T)
+    assert radar.fg_describe(FakeHttp({}), state, T) == 0     # read once
+    assert radar.led_finder(state).candidates("Curacao leak shows Stake paid $387.7m to affiliates", floor=0.05)[0][0] == rec["id"]

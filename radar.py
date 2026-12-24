@@ -4835,15 +4835,43 @@ def led_prune(state, t, days=45):
     state["ledger"] = keep[-8000:]
 
 
+def fg_describe(http, state, t, per_run=6, days=40):
+    """What each recent FairGambling article says (the page's own description), a few per cycle: a headline
+    alone does not tell the judge that "the leaked files" story already carried the number another outlet
+    now reports."""
+    n = 0
+    for r in state.get("ledger", []):
+        if not r.get("fg") or r.get("desc") is not None or t - parse_iso(r["first"]) > dt.timedelta(days=days):
+            continue
+        if n >= per_run or time.time() > DEADLINE[0] - 60:
+            break
+        n += 1
+        r["desc"] = ""
+        try:
+            page = http.get(f"https://www.fairgambling.com/{r.get('kind') or 'news'}/{r['slug']}", retry=False, timeout=12).text
+            m = re.search(r'<meta[^>]+(?:property="og:description"|name="description")[^>]+content="([^"]{20,600})"', page) or \
+                re.search(r'<meta[^>]+content="([^"]{20,600})"[^>]+(?:property="og:description"|name="description")', page)
+            if m:
+                r["desc"] = cut(html.unescape(m.group(1)).strip(), 260)
+                r["head"] = r["desc"]
+        except Exception as e:
+            log(f"fgpage: {type(e).__name__}")
+    return n
+
+
 def led_fg(state, found, t):
     """FairGambling's own articles are stories the reader knows: (kind, slug, date) from the sitemap."""
     have = {r.get("slug") for r in state.get("ledger", []) if r.get("fg")}
+    kinds = {slug: kind for kind, slug, day in found}
+    for r in state.get("ledger", []):
+        if r.get("fg") and not r.get("kind") and r.get("slug") in kinds:
+            r["kind"] = kinds[r["slug"]]
     for _, slug, day in found:
         if slug in have:
             continue
         when = parse_iso(day + "T00:00:00Z") if re.match(r"\d{4}-\d\d-\d\d$", day or "") else t
         rec = led_new(state, when, slug.replace("-", " ").capitalize(), seed="fg|" + slug, fg=True)
-        rec["slug"], rec["told"] = slug, [[iso(when), "fg", 0]]
+        rec["slug"], rec["kind"], rec["told"] = slug, _, [[iso(when), "fg", 0]]
 
 
 def led_boot(state, t):
@@ -4944,6 +4972,8 @@ Rules that settle common mistakes
 - kind is the sort of text the item is. Choose it honestly: an explainer about a lawsuit is opinion_or_explainer, not a lawsuit.
 - A small outlet or another language is never a reason for a lower tier. A local court page or a small local site that is first counts as much as a news wire.
 - If you cannot tell what the main actor is (a casino or an exchange, a brand or an ordinary word), set unsure to true and choose the lower relevance.
+- A name is not a subject. The French supermarket group Casino (Casino Guichard, Groupe Casino, now Plesio), a film or song called Casino, a "stake" in a company and a political "gamble" are relevance 0.
+- Another outlet writing up FairGambling's own reporting (it names FairGambling or the "Curacao Casino Files") is same_report of the known story marked "published by us", or tier 20 when none is listed.
 
 QUESTION 5. THE LINE
 line: one plain English sentence of at most 110 characters: who did what, the number, where. Say what an unfamiliar name is: "Turkish crypto exchange X", "Curacao-licensed casino Y". Translate. Attribute claims: "police say", "per the filing", "users allege". Only facts from the item. No dashes used as pauses, no colon before a reveal, no quote marks, no hype words, no emojis.
@@ -5170,7 +5200,8 @@ def known_line(rec, t):
     ta = told_at(rec)
     told = ("published by us " + day(ta)) if rec.get("fg") else ("told " + day(ta)) if ta else "not told"
     steps = "".join(f" / then: {x[2]}" for x in rec.get("steps", [])[-2:])
-    return f"{rec['id']} | {day(rec['first'])} | {told} | {rec['line']}{steps}"
+    more = f" ({rec['desc']})" if rec.get("fg") and rec.get("desc") else ""
+    return f"{rec['id']} | {day(rec['first'])} | {told} | {rec['line']}{more}{steps}"
 
 
 def judge2(cfg, http, batch, state, key, acfg):
@@ -5351,7 +5382,7 @@ def judge_apply(cfg, state, it, d, form, shown, recs, finder, t):
         return True
     if d.get("tier") not in (95, 85, 70, 55, 40, 20) or d.get("act") not in J_ACTS:
         return jstat("bad answer")
-    line = cut(str(d.get("line") or ""), 160)
+    line = cut(re.sub(r"<[^>]*>", "", str(d.get("line") or "")).strip(), 160)
     if not hard and looks_english(it["text"]) and line and not verdict_fits(it["text"], f"{line} {d.get('who') or ''} {d.get('obj') or ''}"):
         return jstat("line of another item")
     v = {k: d.get(k) for k in ("relevance", "gambling_link", "who", "who_kind", "act", "obj", "when", "amount", "kind", "unsure", "tier", "nudge")}
@@ -5389,7 +5420,7 @@ def judge_apply(cfg, state, it, d, form, shown, recs, finder, t):
     v["rel"] = rel
     if line and not NON_LATIN.search(line):
         it["line"] = line
-    why = cut(str(d.get("why") or ""), 100)
+    why = cut(re.sub(r"<[^>]*>|&lt;[^&]*&gt;", "", str(d.get("why") or "")).strip(), 100)
     if why and not re.search(r"\btier\b|anchor|\bscor", why, re.I):
         it["why"] = why
     topic_ = ACT_TOPIC.get(v["act"], "business" if v["act"] in BUSINESS_ACTS else "other")
@@ -5872,6 +5903,9 @@ settled settlement extradite extradited jail jailed prison bankrupt bankruptcy i
 resigns resigned fired dismissed acquitted cleared dropped refund refunds repay repaid withdraws withdrawn""".split()}
 
 
+OWN_RE = re.compile(r"fair\s?gambling|cura[çc]ao casino files", re.I)
+
+
 def fg_mark(state, it):
     """An item that repeats a FairGambling headline is marked, and the most it may score is returned
     (None when it repeats nothing). Another outlet catching up on our story is not news (30: counted,
@@ -5880,6 +5914,9 @@ def fg_mark(state, it):
     listed low and never rings: the AI calls late re-reports a new step too often to be trusted alone."""
     if it["check"] not in ("news", "outlets", "telegram", "x", "forum"):
         return None
+    if OWN_RE.search(news_parts(it["text"])[0] if it["check"] in ("news", "outlets") else it["text"]):
+        it["fg_dup"] = "our own reporting"  # another outlet writing up what we published: never news to us
+        return 30
     m = fg_match(state, it["text"]) or (it.get("line") and fg_match(state, it["line"]))
     if not m:
         it.pop("fg_dup", None)
@@ -6819,6 +6856,7 @@ def deliver(cfg, state, http, alerts, t, dry):
     if ai_on():
         stage("ledger", led_boot, state, t)
         stage("fg_index", fg_index, cfg, http, state, t)  # our own articles are stories the reader knows (cached 3h)
+        stage("fg_pages", fg_describe, http, state, t)
         stage("prefold", prefold, state, batch, t)
     if stage("judge", ai_review, cfg, http, batch, state) is None and "judge" in STAGE_FAILS:
         for it in batch:  # the judging step itself broke: everything it should have judged waits for the next cycle
