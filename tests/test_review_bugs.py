@@ -281,7 +281,7 @@ def test_over_budget_the_digest_says_that_most_news_is_not_being_read(monkeypatc
 # ---------------------------------------------------------------- 11. an empty digest still buzzes
 def test_a_digest_with_nothing_new_is_sent_without_sound(monkeypatch):
     sent = []
-    monkeypatch.setattr(radar, "send_telegram", lambda http, text, cfg=None, topic=None, silent=False: sent.append((text, silent)))
+    monkeypatch.setattr(radar, "send_telegram", lambda http, text, cfg=None, topic=None, silent=False, **kw: sent.append((text, silent)))
     monkeypatch.setattr(radar, "send_slack", lambda *a, **k: None)
     monkeypatch.setattr(radar, "fg_index", lambda cfg, http, state, t: [])
     monkeypatch.setenv("RADAR_FORCE_DIGEST", "1")

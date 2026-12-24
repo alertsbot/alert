@@ -1,0 +1,224 @@
+"""The reader's verdicts: buttons under alerts, what a tap changes, what the judge reads, the scorecard, and the
+merging of two records of one story. Every name and headline here is invented. Nothing touches the internet."""
+import datetime as dt
+import json
+import os
+import sys
+
+RADAR_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, RADAR_DIR)
+import yaml  # noqa: E402
+
+import radar  # noqa: E402
+
+radar.KNOWN_FILE = ""
+T = dt.datetime(2026, 12, 23, 12, 0, tzinfo=dt.timezone.utc)
+CFG = yaml.safe_load(open(os.path.join(RADAR_DIR, "config.yaml"), encoding="utf-8"))
+H = dt.timedelta(hours=1)
+
+
+class Resp:
+    def __init__(self, data=None, status=200):
+        self._data, self.status_code = data, status
+
+    def json(self):
+        return self._data
+
+    def raise_for_status(self):
+        pass
+
+
+class Tg:
+    """Telegram stand-in: hands out the queued updates once and records every call."""
+
+    def __init__(self, updates=()):
+        self.updates, self.calls = list(updates), []
+
+    def post(self, url, data=None, json=None, **kw):
+        method = url.rsplit("/", 1)[-1]
+        self.calls.append((method, data or json))
+        if method == "getUpdates":
+            ups, self.updates = self.updates, []
+            return Resp({"ok": True, "result": [u for u in ups if u["update_id"] >= int(data["offset"])]})
+        if method == "sendMessage":
+            return Resp({"ok": True, "result": {"message_id": 900 + len(self.calls)}})
+        if "anthropic" in url:
+            return Resp(self.ai(json))
+        return Resp({"ok": True, "result": True})
+
+
+def state_with(*lines):
+    st = {"ledger": [], "stories": []}
+    for i, (line, told) in enumerate(lines):
+        rec = radar.led_new(st, T - (len(lines) - i) * H, line, line, {"who": "", "act": ""}, 78, seed=f"k{i}")
+        if told:
+            radar.led_told(st, rec["id"], T - (len(lines) - i) * H, "lead", 78, line)
+        st["stories"].append({"check": "news", "key": f"k{i}", "text": line + " · Wire · https://example.test/" + str(i), "sid": rec["id"],
+                              "ai_score": 78, "ai_keep": "update", "first": radar.iso(T), "last": radar.iso(T), "sig": []})
+    return st
+
+
+def tap(uid, data, chat="42", mid=7):
+    return {"update_id": uid, "callback_query": {"id": "c" + str(uid), "data": data, "message": {"message_id": mid, "chat": {"id": int(chat)}}}}
+
+
+def env(monkeypatch):
+    monkeypatch.setenv("TELEGRAM_TOKEN", "x")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "42")
+
+
+def test_too_high_caps_the_story_and_a_later_report_of_it(monkeypatch):
+    env(monkeypatch)
+    st = state_with(("Lawyer of the arrested site owner says the case is political", True))
+    tok = radar.fb_open(st, st["stories"][0], T, "lead")
+    http = Tg([tap(5, f"fb|{tok}|high")])
+    radar.fb_read(CFG, st, http, T)
+    rec = st["ledger"][0]
+    assert rec["cap"] == 55 and st["stories"][0]["ai_score"] == 55 and st["tg_offset"] == 6
+    assert any(m == "editMessageReplyMarkup" for m, _ in http.calls)
+    it = {"check": "news", "key": "n2", "text": "Another report · Wire · https://example.test/9", "sid": rec["id"], "ai_score": 80, "ai_keep": "urgent", "urgent": True}
+    radar.apply_caps(CFG, [it], st)
+    assert it["ai_score"] == 55 and it["ai_keep"] == "update" and not it["urgent"]
+
+
+def test_a_tap_from_another_chat_changes_nothing(monkeypatch):
+    env(monkeypatch)
+    st = state_with(("Casino X loses its licence", True))
+    tok = radar.fb_open(st, st["stories"][0], T, "lead")
+    radar.fb_read(CFG, st, Tg([tap(5, f"fb|{tok}|off", chat="99")]), T)
+    assert "cap" not in st["ledger"][0] and not st.get("feedback")
+
+
+def test_not_gambling_is_never_pushed_again(monkeypatch):
+    env(monkeypatch)
+    st = state_with(("Supermarket group Casino sells its stores", True))
+    tok = radar.fb_open(st, st["stories"][0], T, "lead")
+    radar.fb_read(CFG, st, Tg([tap(1, f"fb|{tok}|off")]), T)
+    s = dict(st["stories"][0], step="a new buyer")
+    assert st["ledger"][0]["cap"] == 20 and radar.may_push(st, s, T + 30 * H) is False
+
+
+def test_repeat_joins_the_story_already_told_and_goes_quiet(monkeypatch):
+    env(monkeypatch)
+    st = state_with(("Thai police arrest the owner of gambling site Jom Phalang in Bangkok", True),
+                    ("Owner of Thai gambling site Jom Phalang arrested by police in Bangkok raid", True))
+    first, second = st["ledger"]
+    tok = radar.fb_open(st, st["stories"][1], T, "lead")
+    radar.fb_read(CFG, st, Tg([tap(1, f"fb|{tok}|rep")]), T)
+    assert [r["id"] for r in st["ledger"]] == [first["id"]]          # one record left
+    assert len(first["told"]) == 2 and first["quiet"] > radar.iso(T + 40 * H)
+    assert all(s["sid"] == first["id"] for s in st["stories"])
+    assert radar.may_push(st, dict(st["stories"][1], step="x"), T + 7 * H) is False
+    assert st["feedback"][-1]["sid"] == first["id"]
+
+
+def test_we_covered_it_makes_it_a_known_story_and_can_be_taken_back(monkeypatch):
+    env(monkeypatch)
+    st = state_with(("Leaked filings show Casino Y paid 300M to affiliates", True))
+    tok = radar.fb_open(st, st["stories"][0], T, "lead")
+    radar.fb_read(CFG, st, Tg([tap(1, f"fb|{tok}|cov")]), T)
+    rec = st["ledger"][0]
+    assert rec["fg"] and "published by us" in radar.known_line(rec, T)
+    radar.fb_read(CFG, st, Tg([tap(2, f"fb|{tok}|ok")]), T)
+    assert not rec.get("fg") and "published by us" not in radar.known_line(rec, T)
+    assert [x["code"] for x in st["feedback"]] == ["ok"]             # the second tap replaced the first
+
+
+def test_a_thumb_down_under_a_digest_asks_why(monkeypatch):
+    env(monkeypatch)
+    st = state_with(("Story one about a casino", True), ("Story two about a sportsbook", True))
+    toks = [radar.fb_open(st, s, T, "digest", i) for i, s in enumerate(st["stories"], 1)]
+    keys = radar.fb_digest_keys(toks)
+    assert [b["text"] for row in keys["inline_keyboard"] for b in row] == ["👎 1", "👎 2"]
+    back = radar.fb_read(CFG, st, Tg([tap(1, f"fq|{toks[1]}")]), T)
+    assert len(back) == 1 and "Story two" in back[0][0] and back[0][3]["markup"]["inline_keyboard"][0][0]["callback_data"].startswith(f"fb|{toks[1]}|")
+    assert st["ledger"][1]["cap"] == 20 and "cap" not in st["ledger"][0]
+
+
+def test_a_reply_in_words_is_read_and_kept(monkeypatch):
+    env(monkeypatch)
+    st = state_with(("Story one about a casino", True), ("Old leak story about casino payments", True))
+    toks = [radar.fb_open(st, s, T, "digest", i) for i, s in enumerate(st["stories"], 1)]
+    for tok in toks:
+        st["fb_open"][tok]["mids"] = [77]
+    msg = {"update_id": 3, "message": {"message_id": 80, "chat": {"id": 42}, "text": "2 we covered this in April, why is it here",
+                                       "reply_to_message": {"message_id": 77}}}
+    chatter = {"update_id": 4, "message": {"message_id": 81, "chat": {"id": 42}, "text": "lunch at two?"}}
+    radar.fb_read(CFG, st, Tg([msg, chatter]), T)
+    assert st["ledger"][1].get("fg") and not st["ledger"][0].get("fg")
+    notes = radar.fb_notes(st, T)
+    assert "Old leak story" in notes and "already covered by his own outlet" in notes and "we covered this in April" in notes
+    assert "lunch" not in json.dumps(st["feedback"])
+
+
+def test_the_judge_reads_the_verdicts(monkeypatch):
+    env(monkeypatch)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    monkeypatch.setattr(radar, "DEADLINE", [radar.time.time() + 600])
+    st = state_with(("Supermarket group Casino sells its stores", True))
+    tok = radar.fb_open(st, st["stories"][0], T, "lead")
+    radar.fb_apply(st, tok, "off", T)
+    seen = {}
+
+    class Ai(Tg):
+        def ai(self, body):
+            seen["system"] = body["system"][0]["text"]
+            return {"content": [{"type": "tool_use", "input": {"quick": [], "full": []}}], "stop_reason": "tool_use", "usage": {"input_tokens": 1, "output_tokens": 1}}
+    batch = [{"key": "n9", "check": "news", "level": radar.LOW, "text": "Casino group to close 20 hypermarkets · Wire · https://example.test/h", "t": radar.iso(T)}]
+    radar.judge2(CFG, Ai(), batch, st, "test", CFG.get("ai", {}))
+    assert "THE READER'S OWN VERDICTS" in seen["system"] and "Supermarket group Casino" in seen["system"] and "not on his beat" in seen["system"]
+
+
+def test_two_records_of_one_story_are_merged_once_the_ai_agrees(monkeypatch):
+    env(monkeypatch)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    monkeypatch.setattr(radar, "DEADLINE", [radar.time.time() + 600])
+    st = state_with(("Thai police arrest the owner of gambling site Jom Phalang in Bangkok", True),
+                    ("Owner of Thai gambling site Jom Phalang arrested by police in Bangkok raid", True),
+                    ("Dutch regulator fines a sportsbook 2M euros over bonus adverts", False))
+    asked = []
+
+    class Ai(Tg):
+        def ai(self, body):
+            rows = [x for x in body["messages"][0]["content"].split("\n") if x.startswith("p")]
+            asked.append(rows)
+            return {"content": [{"type": "tool_use", "input": {"items": [{"pair": r.split(" |")[0], "same_story": "Jom Phalang" in r.split("| B:")[1]} for r in rows]}}],
+                    "stop_reason": "tool_use", "usage": {"input_tokens": 1, "output_tokens": 1}}
+    http = Ai()
+    assert radar.led_consolidate(CFG, http, st, T) == 1
+    assert len(st["ledger"]) == 2 and len(st["ledger"][0]["told"]) == 2
+    assert {s["sid"] for s in st["stories"]} == {r["id"] for r in st["ledger"]}
+    assert radar.led_consolidate(CFG, http, st, T) == 0 and len(asked) == 1   # every pair is asked once
+
+
+def test_our_own_article_keeps_its_record_and_remembers_when_the_radar_had_it():
+    st = state_with(("Regulator revokes the licence of Casino Z", True))
+    ev = st["ledger"][0]
+    radar.led_fg(st, [("news", "regulator-revokes-casino-z-licence", "2026-12-23")], T)
+    fg = st["ledger"][1]
+    kept = radar.led_merge(st, ev, fg)
+    assert kept is fg and kept["seen"] == ev["first"] and kept["slug"] and st["ledger"] == [fg]
+    card = radar.fb_scorecard(CFG, st, T)
+    assert "published 1 news" in card and "had an item on 1" in card
+
+
+def test_buttons_go_out_under_the_last_part_and_the_message_id_comes_back(monkeypatch):
+    env(monkeypatch)
+    monkeypatch.setattr(radar.time, "sleep", lambda s: None)
+    http, mids = Tg(), []
+    assert radar.send_telegram(http, "para\n\n" * 1500, CFG, "updates", True, markup=radar.fb_keys("abc"), sink=mids)
+    sends = [d for m, d in http.calls if m == "sendMessage"]
+    assert len(sends) > 1 and "reply_markup" in sends[-1] and all("reply_markup" not in d for d in sends[:-1])
+    assert len(mids) == len(sends)
+    assert all(len(b["callback_data"].encode()) <= 64 for row in radar.fb_keys("a" * 10)["inline_keyboard"] for b in row)
+
+
+def test_scorecard_counts_taps_and_what_was_sent(monkeypatch):
+    env(monkeypatch)
+    st = state_with(("Story one about a casino", True), ("Story two about a sportsbook", True), ("Story three", True))
+    toks = [radar.fb_open(st, s, T, "lead") for s in st["stories"]]
+    radar.fb_apply(st, toks[0], "ok", T)
+    radar.fb_apply(st, toks[1], "ok", T)
+    radar.fb_apply(st, toks[2], "old", T)
+    card = radar.fb_scorecard(CFG, st, T + H)
+    assert "3 leads" in card and "You rated 3" in card and "2 good (67%)" in card and "1 old news" in card

@@ -4879,7 +4879,7 @@ def led_prune(state, t, days=45):
     keep = []
     for r in state.get("ledger", []):
         age = t - parse_iso(r["last"])
-        if r.get("fg") or age <= dt.timedelta(days=3) or ((r["told"] or r["score"] >= 40) and age <= dt.timedelta(days=days)):
+        if (r.get("fg") and r.get("known") != "reader") or age <= dt.timedelta(days=3) or ((r["told"] or r["score"] >= 40) and age <= dt.timedelta(days=days)):
             keep.append(r)
     state["ledger"] = keep[-8000:]
 
@@ -4981,7 +4981,7 @@ def led_boot(state, t):
 def led_finder(state):
     f = Finder()
     for r in state.get("ledger", []):
-        f.add(r["id"], r["line"] + " . " + r.get("head", "") + " " + " ".join(x[2] for x in r.get("steps", [])))
+        f.add(r["id"], r["line"] + " . " + r.get("head", "") + " " + " ".join(x[2] for x in r.get("steps", [])) + " . " + " . ".join(r.get("aka") or []))
     return f
 
 
@@ -5347,7 +5347,7 @@ def judge2(cfg, http, batch, state, key, acfg):
     hot = sorted((r for r in recs.values() if not r.get("fg") and r["told"] and t - parse_iso(r["last"]) <= dt.timedelta(hours=72)),
                  key=lambda r: -r["score"])[:acfg.get("always_on", 30)]
     system = JUDGE_SYSTEM.replace("{tier1}", ", ".join(TIER1)).replace("{brands}", ", ".join(
-        dict.fromkeys(cfg.get("wallet_brands", []) + (cfg.get("forum", {}) or {}).get("brands", [])))[:3000])
+        dict.fromkeys(cfg.get("wallet_brands", []) + (cfg.get("forum", {}) or {}).get("brands", [])))[:3000]) + fb_notes(state, t)
     size = acfg.get("batch_size", 25)
     seen, failed, deferred, errs, answered = set(), [], [], [], [0]
 
@@ -5631,16 +5631,19 @@ def split_message(text, size=3900):
     return chunks
 
 
-def send_telegram(http, text, cfg=None, topic=None, silent=False):
+def send_telegram(http, text, cfg=None, topic=None, silent=False, markup=None, sink=None):
     tok, chat = os.environ.get("TELEGRAM_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
     if not tok or not chat:
         print("TELEGRAM not configured" + ("" if QUIET else "; message below\n" + text + "\n"))
         return
     thread = ((cfg or {}).get("telegram", {}).get("topics") or {}).get(topic) if topic else None
     all_ok = True
-    for c in split_message(text):
+    chunks = split_message(text)
+    for i, c in enumerate(chunks):
         data = {"chat_id": chat, "text": c, "parse_mode": "HTML",
                 "disable_web_page_preview": "true", "disable_notification": "true" if silent else "false"}
+        if markup and i == len(chunks) - 1:
+            data["reply_markup"] = json.dumps(markup)  # the buttons sit under the last part
         if thread:
             data["message_thread_id"] = str(thread)
         url = f"https://api.telegram.org/bot{tok}/sendMessage"
@@ -5651,6 +5654,11 @@ def send_telegram(http, text, cfg=None, topic=None, silent=False):
                 code = getattr(r, "status_code", 200)
                 if code == 200:
                     ok = True
+                    if sink is not None:
+                        try:
+                            sink.append(r.json()["result"]["message_id"])
+                        except Exception:
+                            pass
                     break
                 ERRORS[f"telegram/{code}"] = ERRORS.get(f"telegram/{code}", 0) + 1
                 if code == 429:
@@ -5673,6 +5681,336 @@ def send_telegram(http, text, cfg=None, topic=None, silent=False):
         all_ok = all_ok and ok
         time.sleep(0.4)
     return all_ok
+
+
+# ---------------------------------------------------------------- the reader's verdicts
+# Under every alert sit a few buttons. A tap is read on the next cycle and does three things: it corrects that
+# story at once, it becomes an example the judge reads before every later verdict, and it is counted in the
+# weekly scorecard. A reply in words to an alert is kept the same way. Nothing of this is ever logged.
+FB = {"ok": ("👍 Good", "a good call"),
+      "rep": ("🔁 Repeat", "a repeat of a story he already had"),
+      "off": ("🚫 Not gambling", "not on his beat"),
+      "old": ("⏳ Old news", "old news presented as new"),
+      "high": ("📉 Too high", "real, but scored too high"),
+      "cov": ("✅ We covered it", "already covered by his own outlet"),
+      "bad": ("👎", "not worth sending"),
+      "note": ("✍️", "")}
+FB_WORDS = [("cov", r"\bwe (have |had |already )*(covered|published|wrote|written|reported)|\bfg (has |had |already )*covered|\bour (own )?(story|article|piece)"),
+            ("rep", r"\brepeat|\bagain\b|already (told|sent|had|seen|got)|duplicate|same story|same thing"),
+            ("off", r"not (about |really )?(gambling|igaming|i-gaming|casino|our beat|relevant|news)|off.?beat|irrelevant|nothing to do with"),
+            ("old", r"\bold\b|(days|weeks?|months?|years?) ago|last (week|month|year)|outdated|stale|leaked in"),
+            ("high", r"too high|over.?scored|should be (a |an |around |about |like )?\d\d|not (a )?(lead|breaking)"),
+            ("ok", r"^\W*(good|great|nice|perfect|yes|exactly)\b")]
+
+
+def fb_open(state, s, t, channel, pos=0):
+    """A sent story gets a short code: the buttons under it carry the code back."""
+    tok = hashlib.sha1(f"{s.get('key')}|{iso(t)}|{channel}".encode()).hexdigest()[:10]
+    op = state.setdefault("fb_open", {})
+    op[tok] = {"sid": s.get("sid") or (s.get("_orig") or {}).get("sid") or "", "key": s.get("key", ""), "line": disp(s, 140)[0],
+               "score": int(s.get("ai_score") or 0), "check": s["check"], "t": iso(t), "ch": channel, "pos": pos}
+    for k in sorted(op, key=lambda k: op[k]["t"])[:max(0, len(op) - 700)]:
+        del op[k]
+    return tok
+
+
+def fb_keys(tok):
+    row = lambda codes: [{"text": FB[c][0], "callback_data": f"fb|{tok}|{c}"} for c in codes]
+    return {"inline_keyboard": [row(("ok", "rep", "off")), row(("old", "high", "cov"))]}
+
+
+def fb_digest_keys(toks):
+    btn = [{"text": f"👎 {i}", "callback_data": f"fq|{tok}"} for i, tok in enumerate(toks, 1)]
+    return {"inline_keyboard": [btn[i:i + 4] for i in range(0, len(btn), 4)]} if btn else None
+
+
+def tg(http, method, **data):
+    tok = os.environ.get("TELEGRAM_TOKEN")
+    if not tok:
+        return None
+    try:
+        r = http.post(f"https://api.telegram.org/bot{tok}/{method}", data=data, timeout=15)
+        return r.json() if getattr(r, "status_code", 200) == 200 else None
+    except Exception as e:
+        ERRORS[f"telegram/{type(e).__name__}"] = ERRORS.get(f"telegram/{type(e).__name__}", 0) + 1
+        return None
+
+
+def led_merge(state, keep, drop):
+    """Two records of one event become one. Nothing either of them knows is lost, and a story told under
+    one of them counts as told for both."""
+    if keep is None or drop is None or keep is drop:
+        return keep
+    if drop.get("fg") and not keep.get("fg"):
+        keep, drop = drop, keep  # the record of our own article is the one that stays
+    if keep.get("fg"):
+        if not drop.get("fg"):
+            keep["seen"] = min(x for x in (keep.get("seen"), drop.get("seen"), drop["first"]) if x)  # when the radar first had it
+    else:
+        keep["first"] = min(keep["first"], drop["first"])
+    keep["last"] = max(keep["last"], drop["last"])
+    keep["n"] = keep.get("n", 1) + drop.get("n", 1)
+    keep["score"] = max(keep.get("score", 0), drop.get("score", 0))
+    keep["told"] = sorted(keep.get("told", []) + drop.get("told", []), key=lambda x: x[0])
+    steps = sorted((keep.get("steps") or []) + (drop.get("steps") or []), key=lambda x: x[0])
+    keep["steps"] = [x for i, x in enumerate(steps) if not any(word_sim(x[2], y[2]) >= 0.8 for y in steps[:i])][-8:]
+    for k in ("who", "act", "obj", "when", "fb"):
+        if not keep.get(k) and drop.get(k):
+            keep[k] = drop[k]
+    if drop.get("official"):
+        keep["official"] = True
+    caps = [x for x in (keep.get("cap"), drop.get("cap")) if x is not None]
+    if caps:
+        keep["cap"] = min(caps)
+    if keep.get("quiet") or drop.get("quiet"):
+        keep["quiet"] = max(keep.get("quiet") or "", drop.get("quiet") or "")
+    if drop.get("line") and word_sim(drop["line"], keep["line"]) < 0.8:
+        keep["aka"] = (keep.get("aka") or [])[-2:] + [cut(drop["line"], 120)]  # the other wording still finds it
+    state["ledger"] = [r for r in state.get("ledger", []) if r is not drop]
+    for s in state.get("stories", []):
+        if s.get("sid") == drop["id"]:
+            s["sid"] = keep["id"]
+            if (s.get("facts") or {}).get("story") == drop["id"]:
+                s["facts"]["story"] = keep["id"]
+    for e in list((state.get("fb_open") or {}).values()) + list(state.get("feedback") or []):
+        if e.get("sid") == drop["id"]:
+            e["sid"] = keep["id"]
+    return keep
+
+
+def fb_twin(state, rec):
+    """The story the reader already had, when he calls this one a repeat: the likeliest told record."""
+    f = led_finder(state)
+    for sid, sim, names, nums in f.candidates(rec["line"] + " . " + rec.get("head", ""), k=6, floor=0.3, skip=(rec["id"],)):
+        r = led_get(state, sid)
+        if r is not None and r.get("told") and r["first"] <= rec["last"]:
+            return r
+    return None
+
+
+def fb_apply(state, tok, code, t, note=""):
+    """One verdict of the reader: kept for the judge and the scorecard, and applied to the story now."""
+    e = (state.get("fb_open") or {}).get(tok) if tok else None
+    e = e or {}
+    fb = state.setdefault("feedback", [])
+    row = {"t": iso(t), "tok": tok or "", "code": code, "note": cut(note, 220) if note else "", "sid": e.get("sid", ""), "line": e.get("line", ""),
+           "score": e.get("score", 0), "check": e.get("check", ""), "ch": e.get("ch", "")}
+    if tok and code != "note":
+        fb[:] = [x for x in fb if not (x.get("tok") == tok and x.get("code") != "note")]  # a second tap replaces the first
+    fb.append(row)
+    del fb[:-500]
+    rec = led_get(state, row["sid"])
+    if rec is None or code == "note":
+        return row
+    if rec.get("known") == "reader" and code != "cov":  # an earlier "we covered it" is taken back
+        rec.pop("fg", None)
+        rec.pop("known", None)
+        rec["told"] = [x for x in rec["told"] if x[1] != "fg"]
+    rec.pop("cap", None)
+    rec.pop("quiet", None)
+    rec["fb"] = code
+    if code in ("off", "old", "bad"):
+        rec["cap"] = 20
+    elif code == "high":
+        rec["cap"] = 55
+    elif code == "rep":
+        rec["quiet"] = iso(t + dt.timedelta(hours=48))  # nothing more on it is pushed for two days
+        rec = led_merge(state, fb_twin(state, rec), rec) or rec
+        row["sid"] = rec["id"]
+    elif code == "cov" and not rec.get("fg"):
+        rec["fg"], rec["known"] = True, "reader"
+        rec["told"].append([iso(t), "fg", 0])
+    if rec.get("cap") is not None:
+        for s in state.get("stories", []):
+            if s.get("sid") == rec["id"] and (s.get("ai_score") or 0) > rec["cap"]:
+                s["ai_score"] = rec["cap"]
+    return row
+
+
+def fb_read(cfg, state, http, t):
+    """Reads what the reader tapped or wrote since the last cycle. Returns the messages to send back."""
+    chat = os.environ.get("TELEGRAM_CHAT_ID")
+    if not chat or not os.environ.get("TELEGRAM_TOKEN"):
+        return []
+    js = tg(http, "getUpdates", offset=str(state.get("tg_offset", 0)), timeout="0", limit="100",
+            allowed_updates=json.dumps(["callback_query", "message"]))
+    op, back, n = state.get("fb_open") or {}, [], 0
+    for u in (js or {}).get("result") or []:
+        state["tg_offset"] = max(state.get("tg_offset", 0), int(u.get("update_id", 0)) + 1)
+        cq, msg = u.get("callback_query"), u.get("message")
+        if cq:
+            m = cq.get("message") or {}
+            if str((m.get("chat") or {}).get("id")) != str(chat):
+                continue
+            parts = str(cq.get("data") or "").split("|")
+            tok = parts[1] if len(parts) >= 2 else ""
+            e = op.get(tok)
+            if e is None:
+                tg(http, "answerCallbackQuery", callback_query_id=cq.get("id"), text="Too old to rate")
+                continue
+            if parts[0] == "fq":
+                fb_apply(state, tok, "bad", t)
+                back.append(("What was wrong with it?\n<b>" + esc(e["line"]) + "</b>", "notice", True, {"markup": fb_keys(tok), "toks": [tok]}))
+                tg(http, "answerCallbackQuery", callback_query_id=cq.get("id"), text="Noted")
+            elif parts[0] == "fr":
+                tg(http, "editMessageReplyMarkup", chat_id=chat, message_id=str(m.get("message_id")), reply_markup=json.dumps(fb_keys(tok)))
+                tg(http, "answerCallbackQuery", callback_query_id=cq.get("id"))
+            elif parts[0] == "fb" and len(parts) == 3 and parts[2] in FB:
+                fb_apply(state, tok, parts[2], t)
+                tg(http, "answerCallbackQuery", callback_query_id=cq.get("id"), text="Noted: " + FB[parts[2]][0])
+                tg(http, "editMessageReplyMarkup", chat_id=chat, message_id=str(m.get("message_id")), reply_markup=json.dumps(
+                    {"inline_keyboard": [[{"text": "✓ " + FB[parts[2]][0] + " · change", "callback_data": f"fr|{tok}"}]]}))
+            n += 1
+        elif msg and str((msg.get("chat") or {}).get("id")) == str(chat):
+            text = (msg.get("text") or "").strip()
+            if re.match(r"/score\b", text, re.I):
+                state["score_ask"] = True
+                continue
+            rep = (msg.get("reply_to_message") or {}).get("message_id")
+            if not text or text.startswith("/"):
+                continue
+            toks = sorted((k for k, e in op.items() if rep and rep in (e.get("mids") or [])), key=lambda k: op[k].get("pos", 0))
+            tok = toks[0] if len(toks) == 1 else None
+            m = re.match(r"\s*#?(\d{1,2})\b[\s:.,)-]*(.*)", text, re.S)
+            if len(toks) > 1 and m and 1 <= int(m.group(1)) <= len(toks):
+                tok, text = toks[int(m.group(1)) - 1], m.group(2).strip() or text
+            if not rep and not re.match(r"radar\b", text, re.I):
+                continue  # only a reply to an alert, or a line that starts with "radar", is meant for the radar
+            code = next((c for c, rx in FB_WORDS if re.search(rx, text, re.I)), "note") if tok else "note"
+            if code != "note":
+                fb_apply(state, tok, code, t)
+            fb_apply(state, tok, "note", t, note=re.sub(r"^radar\b[\s:,]*", "", text, flags=re.I))
+            n += 1
+    if n:
+        print(f"feedback: {n} read")
+    return back
+
+
+def fb_notes(state, t, n=30, days=30):
+    """The reader's verdicts as the judge reads them."""
+    out, seen = [], set()
+    for x in reversed(state.get("feedback") or []):
+        if t - parse_iso(x["t"]) > dt.timedelta(days=days) or x["code"] == "bad":
+            continue
+        what = FB[x["code"]][1] if x["code"] != "note" else 'in his words: "' + x.get("note", "") + '"'
+        k = (x.get("sid") or x.get("line") or x.get("note"), x["code"])
+        if k in seen or (x["code"] == "note" and not x.get("note")):
+            continue
+        seen.add(k)
+        day = f"{parse_iso(x['t']).day:02d} {parse_iso(x['t']):%b}"
+        out.append(f"- {day} | sent at {x.get('score', 0)} | {x['line']} | reader: {what}" if x.get("line") else f"- {day} | general note from the reader: {x.get('note', '')}")
+        if len(out) >= n:
+            break
+    if not out:
+        return ""
+    return ("\n\nTHE READER'S OWN VERDICTS on alerts this radar sent him, newest first. They outrank your own judgment. An item like one he "
+            "called not on his beat is relevance 0 or 1. An item like one he called too high gets a lower tier than you would give. Another "
+            "report of a story he called a repeat, old news or already covered is same_report, unless it brings a fact that is plainly new. "
+            "A story he called a good call shows what he wants more of.\n" + "\n".join(out))
+
+
+def fb_scorecard(cfg, state, t, days=7):
+    """How good the radar was this week, by the reader's own taps and against what his outlet published."""
+    since = t - dt.timedelta(days=days)
+    by = {}
+    for x in state.get("told_log") or []:
+        if parse_iso(x[0]) >= since:
+            by[x[2]] = by.get(x[2], 0) + 1
+    last = {}
+    for x in state.get("feedback") or []:
+        if x["code"] != "note" and x.get("tok") and parse_iso(x["t"]) >= since:
+            last[x["tok"]] = x
+    rated = list(last.values())
+    lines = [f"📊 <b>Radar scorecard, last {days} days</b>",
+             f"Sent: {by.get('instant', 0)} breaking, {by.get('lead', 0)} leads, {by.get('digest', 0)} digest lines"]
+    if rated:
+        good = sum(1 for x in rated if x["code"] == "ok")
+        rest = {}
+        for x in rated:
+            if x["code"] != "ok":
+                rest[x["code"]] = rest.get(x["code"], 0) + 1
+        lines.append(f"You rated {len(rated)}: <b>{good} good ({round(100 * good / len(rated))}%)</b>"
+                     + "".join(f", {v} {FB[k][0].split(' ', 1)[-1].lower() if ' ' in FB[k][0] else 'bad'}" for k, v in sorted(rest.items(), key=lambda kv: -kv[1])))
+        push = [x for x in rated if x.get("ch") in ("instant", "lead")]
+        if push:
+            lines.append(f"Pushes rated: {len(push)}, good {sum(1 for x in push if x['code'] == 'ok')}")
+    else:
+        lines.append("No ratings yet. Tap a button under an alert and this fills in.")
+    ours = [r for r in state.get("ledger") or [] if r.get("fg") and r.get("kind") == "news" and parse_iso(r["first"]) >= since]
+    if ours:
+        had = [r for r in ours if r.get("seen") or r.get("n", 1) > 1]
+        lines.append(f"FairGambling published {len(ours)} news stories. The radar had an item on {len(had)} of them.")
+        miss = [r for r in ours if r not in had]
+        if miss:
+            lines.append("No radar item matched: " + "; ".join(esc(cut(r["line"], 70)) for r in miss[:6]) + (f" and {len(miss) - 6} more" if len(miss) > 6 else ""))
+    cost = sum(v for k, v in (state.get("ai_days") or {}).items() if k >= f"{since:%Y-%m-%d}")
+    if cost:
+        lines.append(f"AI cost in these days: ${cost:.2f}")
+    return "\n".join(lines)
+
+
+MERGE_SYSTEM = """Each line is a pair of stored news stories, A and B, with the day each was first seen. Say whether A and B are the same story: the same thing that happened, to the same parties. A later step in one case (the raid, then the charge; the hack, then the refund) belongs to the same story: answer true. Two like events in different places or on different days, two different cases about one company, or a story and a wider round-up that only mentions it, are not: answer false. When unsure answer false."""
+MERGE_TOOL = {"name": "same", "description": "For every pair, whether A and B are the same story.", "strict": True, "input_schema": {
+    "type": "object", "additionalProperties": False, "required": ["items"], "properties": {"items": {"type": "array", "items": {
+        "type": "object", "additionalProperties": False, "required": ["pair", "same_story"],
+        "properties": {"pair": {"type": "string"}, "same_story": {"type": "boolean"}}}}}}}
+
+
+def led_consolidate(cfg, http, state, t, per_run=30):
+    """One event must not live under two ids: each would be told once. Records that look alike are shown to
+    the AI in pairs, each pair once; the pairs it calls the same story are merged."""
+    acfg = cfg.get("ai", {}) or {}
+    key = os.environ.get("ANTHROPIC_API_KEY")
+    if not key or state.get("ai_error") == NO_CREDIT or state.get("ai_budget") or time.time() > DEADLINE[0] - 40:
+        return 0
+    asked = state.setdefault("merge_asked", {})
+    for k in [k for k, v in asked.items() if v < iso(t - dt.timedelta(days=10))]:
+        del asked[k]
+    led = state.get("ledger", [])
+    recs = {r["id"]: r for r in led}
+    finder = led_finder(state)
+    fresh = sorted((r for r in led if not r.get("fg") and r.get("score", 0) >= 40 and t - parse_iso(r["last"]) <= dt.timedelta(hours=72)),
+                   key=lambda r: (not r.get("told"), -r.get("score", 0)))
+    pairs = []
+    for r in fresh:
+        if len(pairs) >= per_run:
+            break
+        for sid, sim, names, nums in finder.candidates(r["line"] + " . " + r.get("head", ""), k=5, floor=0.28, skip=(r["id"],)):
+            o = recs.get(sid)
+            pk = "|".join(sorted((r["id"], sid)))
+            if o is None or pk in asked or any(p[0] == pk for p in pairs):
+                continue
+            nm = [x for x in names if hstem(x) not in PLACES]
+            if not (sim >= 0.45 or (len(nm) >= 2 and sim >= 0.28) or (nums and nm and sim >= 0.28)):
+                continue
+            if abs(parse_iso(r["first"]) - parse_iso(o.get("seen") or o["first"])) > dt.timedelta(days=21):
+                continue
+            pairs.append((pk, r, o))
+    if not pairs:
+        return 0
+    day = lambda x: f"{parse_iso(x).day:02d} {parse_iso(x):%b}"
+    side = lambda r: f"{day(r['first'])} · {r['line']}" + "".join(f" / then: {x[2]}" for x in (r.get("steps") or [])[-2:])
+    user = "\n".join(f"p{i} | A: {side(a)} | B: {side(b)}" for i, (pk, a, b) in enumerate(pairs, 1))
+    try:
+        ans = ai_call_tool(http, key, acfg, MERGE_SYSTEM, user, MERGE_TOOL, max_tokens=2000)
+    except Exception as e:
+        log(f"merge/{type(e).__name__}")
+        return 0
+    n = 0
+    for d in ans.get("items") or []:
+        m = re.match(r"p(\d+)$", str(d.get("pair") or "").strip()) if isinstance(d, dict) else None
+        if not m or not 1 <= int(m.group(1)) <= len(pairs):
+            continue
+        pk, a, b = pairs[int(m.group(1)) - 1]
+        asked[pk] = iso(t)
+        a, b = led_get(state, a["id"]), led_get(state, b["id"])
+        if d.get("same_story") is True and a is not None and b is not None and a is not b:
+            old, new = (a, b) if (a.get("seen") or a["first"]) <= (b.get("seen") or b["first"]) else (b, a)
+            led_merge(state, old, new)
+            n += 1
+    if n:
+        print(f"ledger: {n} pairs of one story merged")
+    return n
 
 
 # ---------------------------------------------------------------- digest (every 4 hours)
@@ -6102,10 +6440,16 @@ def apply_caps(cfg, items, state=None):
     content farms, small on-chain moves."""
     ncfg = cfg.get("news", {}) or {}
     low = {x.lower() for x in ncfg.get("low_trust", [])}
+    capped = {r["id"]: r["cap"] for r in (state or {}).get("ledger", []) if r.get("cap") is not None}
     for it in items:
         sc = it.get("ai_score")
         if sc is None:
             continue
+        if it.get("sid") in capped and sc > capped[it["sid"]]:  # the reader's own verdict on this story
+            it["ai_score"] = sc = capped[it["sid"]]
+            it["urgent"] = False
+            if it.get("ai_keep") == "urgent":
+                it["ai_keep"] = "update"
         cap = fg_mark(state, it)
         if cap is not None:  # another outlet reporting, later, what we already published
             it["ai_score"] = sc = min(sc, cap)
@@ -6614,7 +6958,7 @@ def ai_gate(cfg, http, state, s, t):
             cands.insert(0, s["sid"])
         known = "\n".join(known_line(recs[c], t) for c in cands) or "(none)"
         system = JUDGE_SYSTEM.replace("{tier1}", ", ".join(TIER1)).replace("{brands}", ", ".join(
-            dict.fromkeys(cfg.get("wallet_brands", []) + (cfg.get("forum", {}) or {}).get("brands", [])))[:3000]) + GATE_NOTE
+            dict.fromkeys(cfg.get("wallet_brands", []) + (cfg.get("forum", {}) or {}).get("brands", [])))[:3000]) + fb_notes(state, t) + GATE_NOTE
         user = (f"TODAY: {t:%Y-%m-%d, %H:%M} UTC\n\nKNOWN STORIES\n{known}\n\nITEM\n" + judge_row(1, "r00001", s, cands).split(". ", 1)[1]
                 + f"\n   first answer: relevance {v.get('rel', v.get('relevance'))}, tier {v.get('tier')}, {s.get('link') or 'new_event'}, line: {s.get('line') or ''}")
         d = ai_call_tool(http, key, acfg, system, user, GATE_TOOL, max_tokens=6000, lists=(), model=big_model(cfg))
@@ -6704,6 +7048,8 @@ def may_push(state, s, t):
     rec = led_get(state, s.get("sid"))
     if rec is None:
         return True
+    if (rec.get("quiet") and iso(t) < rec["quiet"]) or (rec.get("cap") is not None and rec["cap"] < 45):
+        return False  # the reader called it a repeat, old or off his beat
     pushes = [x[0] for x in rec["told"] if x[1] in ("instant", "lead")]
     if s.get("step"):
         return not pushes or t - parse_iso(max(pushes)) >= dt.timedelta(hours=6)
@@ -6908,6 +7254,7 @@ def format_digest(cfg, state, http, t):
     if tail:
         blocks.append("━━━━━━━━━━━━━━━━━━\n" + tail)
     text = "\n\n".join(blocks)
+    state["digest_toks"] = [fb_open(state, s, t, "digest", i) for i, s in enumerate(recent[:n48], 1)]
     for s, told in marks:  # the text exists: only now is anything marked as shown or told
         s["shown"] = iso(t)
         if told:
@@ -6976,6 +7323,8 @@ def deliver(cfg, state, http, alerts, t, dry):
     tcfg = cfg.get("telegram", {})
     dcfg = cfg.get("digest", {}) or {}
     MUTE[:] = [str(x).lower() for x in dcfg.get("mute", []) if str(x).strip()]
+    del STAGE_FAILS[:]
+    back = [] if dry else (stage("feedback", fb_read, cfg, state, http, t) or [])  # what the reader tapped or wrote since the last cycle
     if state.get("fit_v") != 1:
         # One-time repair. On 23 Dec 2026 from 16:00 UTC the AI's verdicts were hung on the wrong stories
         # (an obituary carried a wallet alert's summary and score). Every verdict from that window, and any
@@ -7010,7 +7359,6 @@ def deliver(cfg, state, http, alerts, t, dry):
             fresh.append({"key": a.key, "check": a.check, "level": a.level, "text": a.text,
                           "urgent": False, "t": iso(t)})
     state["sent"] = sent.tail(tcfg.get("sent_max", 200000))
-    del STAGE_FAILS[:]
     if not dry or tcfg.get("translate_in_dry", False):
         stage("translate", translate_items, http, state, fresh, tcfg.get("translate_per_run", 120))
     queued = state.get("ai_queue", [])  # items the AI could not judge last run
@@ -7081,8 +7429,10 @@ def deliver(cfg, state, http, alerts, t, dry):
     new_stories = add_to_stories(state, ready, t, keep_hours=max(dcfg.get("memory_days", 14), dcfg.get("keep_days", 7)) * 24,
                                  low_cap=(cfg.get("news", {}) or {}).get("low_trust_max_score", 65))
     new_stories = [s for s in new_stories if s.get("link") != "same_report"]  # one more report of a known story is never told
+    if ai_on():
+        stage("merge", led_consolidate, cfg, http, state, t)
     stage("ledger_prune", led_prune, state, t)
-    out = []  # (text, kind, silent)
+    out = list(back)  # (text, kind, silent) or (text, kind, silent, {"markup": buttons, "toks": their codes})
     # A story can become ready after the cycle that found it: its date is confirmed a few minutes later, or a
     # proper outlet picks up what a small site had first. Stories of the last hours that were never sent in
     # any form are therefore looked at again, next to the new ones. (Only stories found after this rule came in.)
@@ -7114,7 +7464,8 @@ def deliver(cfg, state, http, alerts, t, dry):
                 orig["instant"] = True
         ripe = [x for x in ripe if x is not s]
         log_t.append(iso(t))
-        out.append((format_urgent(cfg, s, t), "instant", False))
+        tok = fb_open(state, s, t, "instant")
+        out.append((format_urgent(cfg, s, t), "instant", False, {"markup": fb_keys(tok), "toks": [tok]}))
     state["instant_log"] = log_t
 
     # leads: strong new stories that are not breaking go out right away in one quiet message,
@@ -7145,12 +7496,12 @@ def deliver(cfg, state, http, alerts, t, dry):
                     continue
                 picked.append(s)
             leads = picked
-            for s in leads:
+            for s in leads:  # one message per lead: each carries its own buttons
                 s["lead"] = True
                 lead_log.append(iso(t))
                 mark_told(state, s, t, "lead")
-            out.append(("📡 <b>New lead" + ("s" if len(leads) > 1 else "") + "</b> <i>(full ranking in the next digest)</i>\n\n"
-                        + "\n\n".join(digest_item(cfg, s, slugs) for s in leads), "lead", True))
+                tok = fb_open(state, s, t, "lead")
+                out.append(("📡 <b>New lead</b>\n\n" + digest_item(cfg, s, slugs), "lead", True, {"markup": fb_keys(tok), "toks": [tok]}))
         state["lead_log"] = lead_log
 
     if slot or manual:
@@ -7171,7 +7522,9 @@ def deliver(cfg, state, http, alerts, t, dry):
         text = stage("digest", format_digest, cfg, state, http, t)
         if text:
             empty = "Nothing new that clears the bar" in text and "DEVELOPING" not in text and "⚠️" not in text
-            out.append((text, "digest", dcfg.get("silent", False) or empty))  # a digest with nothing in it makes no sound
+            toks = state.pop("digest_toks", [])
+            out.append((text, "digest", dcfg.get("silent", False) or empty,  # a digest with nothing in it makes no sound
+                        {"markup": fb_digest_keys(toks), "toks": toks}))
             if slot:  # a manual digest does not use up the scheduled one
                 state["digest_slot"] = slot
                 state["digest_at"] = iso(t)
@@ -7247,15 +7600,23 @@ def deliver(cfg, state, http, alerts, t, dry):
           + ("".join(f", {k} {v}" for k, v in sorted(JUDGE_STATS.items())) if JUDGE_STATS else ""))
     # A message Telegram would not take (it was down, or refused us for a minute) is kept and sent first on the next
     # cycle. The stories in it are already marked as told, so without this they were never sent at all.
-    waiting = [] if dry else [(m["text"], m["kind"], m["silent"], m.get("tries", 0)) for m in state.pop("outbox", [])]
-    for text, kind, silent, tries in waiting + [(a, b, c, 0) for a, b, c in out]:
+    local = t.astimezone(local_tz(cfg))
+    if state.pop("score_ask", None) or (slot and local.weekday() == 0 and state.get("score_week") != f"{local:%G-%V}"):
+        state["score_week"] = f"{local:%G-%V}"  # every Monday with the first digest, or when the reader writes /score
+        out.append((fb_scorecard(cfg, state, t), "notice", True))
+    waiting = [] if dry else [(m["text"], m["kind"], m["silent"], m.get("tries", 0), m.get("extra") or {}) for m in state.pop("outbox", [])]
+    for text, kind, silent, tries, extra in waiting + [(o[0], o[1], o[2], 0, (o[3] if len(o) > 3 else None) or {}) for o in out]:
         if dry:
             print(text + "\n")
             continue
         topic_name = {"instant": "urgent", "digest": "updates", "lead": "updates", "report": "reports", "notice": "updates"}.get(kind, kind)
-        ok = send_telegram(http, text, cfg, topic_name, silent)
+        mids = []
+        ok = send_telegram(http, text, cfg, topic_name, silent, **({"markup": extra["markup"], "sink": mids} if extra.get("markup") else {}))
+        for tok in extra.get("toks") or []:
+            if tok in (state.get("fb_open") or {}):
+                state["fb_open"][tok]["mids"] = mids  # a reply in words to this message is about these stories
         if ok is False and tries < 6 and kind in ("instant", "lead", "digest"):
-            state.setdefault("outbox", []).append({"text": text, "kind": kind, "silent": silent, "tries": tries + 1})
+            state.setdefault("outbox", []).append({"text": text, "kind": kind, "silent": silent, "tries": tries + 1, "extra": extra})
             state["outbox"] = state["outbox"][-20:]
             continue
         if kind in ((cfg.get("slack", {}) or {}).get("send") or ["instant", "lead", "digest"]):
