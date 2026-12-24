@@ -684,7 +684,8 @@ def test_chain_node_a_few_blocks_behind_is_not_a_fault():
     behind = 200
     state = {"chainwatch": {"bsc": head - 5000}}
     radar.check_chains(chain_cfg(), state, FakeHttp({"bsc-rpc.publicnode.com": node}), T)
-    assert head - 5000 < state["chainwatch"]["bsc"] <= head - behind and "bsc" not in state.get("chain_step", {})
+    assert state["chainwatch"]["bsc"] == head - behind, "read as far as that node has got, not nothing"
+    assert "bsc" not in state.get("chain_step", {})
     assert "chain_gaps" not in state and "fail" not in state["health"]["chain:bsc"]
 
 

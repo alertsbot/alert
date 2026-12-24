@@ -2031,6 +2031,9 @@ def funded_then_paid(http, chain, token, holder, block, head, step):
     return left > 0 and came >= 0.8 * left
 
 
+NODE_BEHIND = ("beyond current head", "invalid block range", "header not found", "unknown block")  # what nodes say then
+
+
 def chain_step(state, chain, t):
     """Blocks per log request for this chain. A size lowered after a node complained is tried at full size
     again a day later, so one bad hour never slows a chain for good."""
@@ -2224,9 +2227,9 @@ def check_chains(cfg, state, http, t, budget=None, base_dir="."):
             cur = st[chain] = head - (window - 500)
         step = chain_step(state, chain, t)
         flows = state.setdefault("flows", {})
-        b, to, failed = cur + 1, head, None
+        b, to, failed, back = cur + 1, head, None, 0
         t0, first = time.time(), b
-        stats[chain] = lambda: (-(-(st[chain] + 1 - first) // step), time.time() - t0, to - st[chain])
+        stats[chain] = lambda: (-(-(st[chain] + 1 - first) // step), time.time() - t0, head - st[chain])
         while b <= to:
             if budget and not budget.ok(8):
                 break  # out of time: the place is kept, the next cycle reads on
@@ -2240,6 +2243,12 @@ def check_chains(cfg, state, http, t, budget=None, base_dir="."):
                         hist_all.pop(hk, None)
                     else:
                         hist_all[hk] = was
+                if back < 2 and any(w in str(ex).lower() for w in NODE_BEHIND):
+                    # the node that answered has not seen the newest blocks yet: read up to a little earlier
+                    # now, and the rest next cycle, instead of reading nothing at all
+                    back += 1
+                    to = min(to, e) - 4 * CHAIN_LAG.get(chain, 5) * back
+                    continue
                 failed = ex
                 break
             out += got
@@ -2253,7 +2262,7 @@ def check_chains(cfg, state, http, t, budget=None, base_dir="."):
             record_health(state, f"chain:{chain}", True, t)
             return out
         msg = str(failed).lower()
-        if any(w in msg for w in ("beyond current head", "invalid block range", "header not found", "unknown block")):
+        if any(w in msg for w in NODE_BEHIND):
             # the node that answered is a few blocks behind the newest block: not a fault, the next cycle reads on
             record_health(state, f"chain:{chain}", True, t)
             return out
