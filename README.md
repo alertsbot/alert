@@ -89,6 +89,29 @@ are known stories too, so a late re-report of something already published is not
 once; a new step in it at most once in six hours. Each digest lists a story once, under "New since the last digest";
 new steps come under "Developing", and the morning digest repeats the strongest titles of the last day.
 
+Two records of one story are merged: records that look alike are shown to the AI in pairs, each pair once, and the
+pairs it calls the same story become one record, told once.
+
+### Your verdicts
+
+Under every breaking alert and every lead sit six buttons: Good, Repeat, Not gambling, Old news, Too high, We covered
+it. Under a digest sits one thumb-down per numbered story; tapping it asks what was wrong. A reply in words to any
+alert is read too (in a digest start with the story's number: "3 we ran this in April"). A tap is read on the next
+cycle, within five minutes, and does three things:
+
+- it corrects the story at once: a repeat is merged into the story you already had and nothing more on it is pushed
+  for two days; not gambling and old news are never pushed again; too high caps the story under the lead line; we
+  covered it makes it a known story like our own articles
+- it becomes an example the AI reads before every later verdict, for 30 days
+- it is counted in the scorecard, sent every Monday with the first digest and whenever you write `/score`: how many
+  alerts went out, how many you rated good, and how many of FairGambling's own news stories the radar had an item on
+
+### One brand, several signals
+
+What the radar measured itself in the last two days (a watched wallet drained, a priority site down, a freeze) is put
+next to the news on the same brand. The AI sees the measurement under a report that names the brand, and each alert
+names the other kind of signal ("The radar's own check on this brand: ...").
+
 
 ### Slack
 
@@ -133,6 +156,10 @@ Everything else (big win payouts, fines, lawsuits, new licences) goes in the upd
 | **courts** | CourtListener's archive of US federal dockets, 15 searches in rotation (Kalshi, Polymarket, Stake.us, Sweepsteaks, sweepstakes casino, crypto casino...) + the Federal Register | a new federal case or a new CFTC / Treasury notice, usually days before any outlet writes it up |
 | **x** | 22 public X accounts (casinos, founders, Polymarket, Kalshi, ZachXBT, Lookonchain, CFTC, UKGC), no login. X limits cloud servers, so some hours nothing comes back | a casino or founder posting news words (not promos); an investigator naming a gambling brand |
 | **telegram** | public Telegram channels (casino announcements, ZachXBT, Lookonchain, PeckShield, CertiK, Cyvers, SlowMist and other hack trackers) | casino channel posts maintenance/withdrawal/hack words; tracker posts a gambling story |
+| **markets** | Polymarket's own market data, every 20 min | the proposed outcome of a market with $1M+ traded is disputed (told once per market) |
+| **complaints** | the public complaint board of AskGamblers, every 30 min | three new complaints about money or accounts at one watched brand within 72 hours (once a week per brand) |
+| **blocklists** | the national lists of blocked gambling domains of Poland, Belgium, Cyprus and Greece, every 6 to 12 hours | the first domain of a watched brand on a country's list |
+| **appeals courts** | the filing feeds of the 4th, 6th, 10th, 11th and DC Circuit (the others publish none), with the 15 district courts | an order, opinion or notice of appeal in a case that names a watched company |
 | **forum** | BitcoinTalk scam + gambling boards, every run (through the Ninjastic archive when BitcoinTalk shows a bot check) | new scam thread naming a casino; repeats |
 | **pages** | **about 150 official pages in 55 countries**, read in rotation several times an hour: gambling regulators (UK, Ireland, Malta, Isle of Man, Alderney, Jersey, Sweden, Denmark, Norway, Germany, Belgium, France, Switzerland, Italy, Spain, Greece, Cyprus, Latvia, Ukraine, Curaçao, Anjouan, Kahnawake, Ontario, Alberta, Victoria, NSW, Philippines, South Korea, Japan, South Africa, Nigeria, Ghana, Uganda, Tanzania, Brazil, Colombia, Chile, Argentina), 25 US state gaming boards, 20 US attorneys general, CFTC, IRS-CI, and police, prosecutors and tax crime units (Eurojust, UK NCA, FIOD, Guardia Civil, Guardia di Finanza, AFP, ICAC, India ED, Brazil federal police and more). The hand-tuned ones are in `config.yaml`, the long list in `pages_global.txt` (one line each) | any new item on a regulator's page; on a general body's page only items with a gambling word (in 30 languages) or a watched brand |
 
