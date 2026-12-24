@@ -242,35 +242,47 @@ def test_config_is_complete():
 
 # ------------------------------------------------------------------ the whole pipeline, with a scripted AI
 def fake_ai(script):
-    """Stands in for the AI: answers every numbered row by looking for a keyword in it."""
+    """Stands in for the AI: answers every numbered row by looking for a keyword in it. A row that comes
+    with a "maybe:" story and whose script entry is not marked as a step is called another report of it."""
     def answer(url, body):
         tool = body["tools"][0]["name"]
         user = body["messages"][0]["content"]
-        rows = radar.re.findall(r"(?m)^(\d+)\. (.*)$", user if isinstance(user, str) else json.dumps(user))
-        items = []
-        for n, row in rows:
-            if tool == "dates":
-                items.append({"id": int(n), "recency": "fresh", "event_date": ""})
-                continue
-            f = next((v for k, v in script.items() if k.lower() in row.lower()), None) or \
-                {"event": "other", "subject": "not_gambling", "scale": "minor", "novelty": "new", "story": "unrelated item " + n}
-            m = radar.re.match(r"<(r[0-9a-f]{5})> ", row)
-            d = dict(f, id=int(n), why="test", ref=m.group(1) if m else "")
-            if tool != "rank":
-                sc = radar.fact_score(d) or 0
-                d.update(keep="urgent" if sc >= 85 else ("update" if sc >= 40 else "drop"), line=row[:120], topic="police", score=sc)
-            items.append(d)
-        return Resp(data={"content": [{"type": "tool_use", "input": {"items": items}}], "stop_reason": "tool_use",
-                          "usage": {"input_tokens": 100, "output_tokens": 100}})
+        usage = {"input_tokens": 100, "output_tokens": 100}
+        if tool == "edit":
+            return Resp(data={"content": [{"type": "tool_use", "input": {"summary": "Test summary.", "fold": []}}], "stop_reason": "tool_use", "usage": usage})
+        if tool == "gate":
+            row = user.split("ITEM")[-1]
+            f = next((v for k, v in script.items() if k.lower() in row.lower()), {"relevance": 0, "tier": 20})
+            return Resp(data={"content": [{"type": "tool_use", "input": dict(
+                {"gambling_link": "", "link": "new_event", "story": "", "nudge": 0, "line": "", "why": "test", "summary": "Two sentences.",
+                 "details": ["a fact"]}, **{k: f[k] for k in ("relevance", "gambling_link", "tier") if k in f})}], "stop_reason": "tool_use", "usage": usage})
+        if tool == "dates":
+            rows = radar.re.findall(r"(?m)^(\d+)\. (.*)$", user)
+            return Resp(data={"content": [{"type": "tool_use", "input": {"items": [{"id": int(n), "recency": "fresh", "event_date": ""} for n, _ in rows]}}],
+                              "stop_reason": "tool_use", "usage": usage})
+        quick, full = [], []
+        for n, row, maybe in radar.re.findall(r"(?m)^(\d+)\. (.*)\n   maybe: (.*)$", user.split("\nITEMS\n")[-1]):
+            ref = radar.re.match(r"<(r[0-9a-f]{5})> ", row).group(1)
+            f = next((v for k, v in script.items() if k.lower() in row.lower()), None)
+            if f is None:
+                quick.append({"ref": ref, "verdict": "off_beat", "story": ""})
+            elif maybe != "none" and not f.get("new_fact"):
+                quick.append({"ref": ref, "verdict": "same_report", "story": maybe.split(", ")[0]})
+            else:
+                full.append(dict({"ref": ref, "relevance": 3, "gambling_link": "", "who": "", "who_kind": "online_casino_or_sportsbook", "act": "other",
+                                  "obj": "", "when": "", "amount": "", "story": maybe.split(", ")[0] if f.get("new_fact") and maybe != "none" else "",
+                                  "link": "new_step" if f.get("new_fact") and maybe != "none" else "new_event", "new_fact": "",
+                                  "kind": "news_report", "unsure": False, "tier": 40, "nudge": 0, "line": row.split("] ", 1)[-1][:110], "why": "test"}, **f))
+        return Resp(data={"content": [{"type": "tool_use", "input": {"quick": quick, "full": full}}], "stop_reason": "tool_use", "usage": usage})
     return answer
 
 
 FRESH = '<meta property="article:published_time" content="2026-12-23T10:00:00Z"><article><h1>Story</h1><p>Published today.</p></article>'
 SCRIPT = {
-    "rainbet": {"event": "regulator_action", "subject": "big_brand", "scale": "normal", "novelty": "new",
-                "story": "rainbet curacao licence suspended", "origin": "local_outlet"},
-    "1xbet": {"event": "criminal", "subject": "known_online", "scale": "normal", "novelty": "new",
-              "story": "nepal 1xbet agents arrested", "origin": "local_outlet"},
+    "rainbet": {"relevance": 3, "gambling_link": "Rainbet", "who": "rainbet", "who_kind": "crypto_casino", "act": "licence_revoked_or_suspended",
+                "obj": "curacao", "tier": 85, "kind": "news_report"},
+    "1xbet": {"relevance": 3, "gambling_link": "1xBet", "who": "1xbet", "who_kind": "online_casino_or_sportsbook", "act": "arrest_or_raid",
+              "obj": "nepal promoters", "tier": 70, "kind": "news_report"},
 }
 
 
@@ -307,16 +319,14 @@ def test_same_event_is_one_story_and_keeps_its_score(monkeypatch, capsys):
     run_cycle(state, [A(radar.LOW, "news", "n:x2", "Police detain five promoters of 1xBet - Other Post · Other Post https://other.example/1xbet")],
               t1 + dt.timedelta(minutes=20), monkeypatch)
     assert len(state["stories"]) == n
-    # two digests in a row: the score a story was shown with stays the same
+    # two digests in a row: a story is listed in the first one and not again in the second
     run_cycle(state, [], t1 + dt.timedelta(minutes=30), monkeypatch, digest=True)
     d1 = capsys.readouterr().out
-    pins = {s["key"]: s.get("dfix") for s in state["stories"]}
-    assert all(v is not None for k, v in pins.items() if k in ("n:r1", "n:x1")), "digest scores are saved with the story"
+    assert "Rainbet" in d1 and "1xBet" in d1 and "NEW SINCE THE LAST DIGEST" in d1
+    assert radar.told_at(radar.led_get(state, first["n:r1"]["sid"]), ("digest",)), "what was sent is written down"
     run_cycle(state, [], t1 + dt.timedelta(hours=4), monkeypatch, digest=True)
     d2 = capsys.readouterr().out
-    assert pins == {s["key"]: s.get("dfix") for s in state["stories"]}
-    score_of = lambda txt, word: radar.re.findall(r"(\d+)/100[^\n]*\n?[^\n]*" + word, txt, radar.re.I)[:1]
-    assert score_of(d1, "rainbet") == score_of(d2, "rainbet") != []
+    assert "Rainbet" not in d2 and "1xBet" not in d2 and "Nothing new that clears the bar" in d2
 
 
 def test_page_links_patterns():
@@ -589,9 +599,10 @@ def test_a_story_confirmed_later_still_becomes_a_lead(monkeypatch, capsys):
     out = capsys.readouterr().out
     s = state["stories"][0]
     assert len([x for x in state["stories"] if "ainbet" in x["text"]]) == 1 and not s.get("date_unsure")
-    assert "New lead" in out and s.get("lead"), "the story is sent once its date is settled"
+    assert "BREAKING" in out and s.get("instant") and s.get("gated"), "the story is sent once its date is settled"
     run_cycle(state, [], T + dt.timedelta(minutes=15), monkeypatch)
-    assert "New lead" not in capsys.readouterr().out
+    again = capsys.readouterr().out
+    assert "New lead" not in again and "BREAKING" not in again
 
 
 def test_a_broken_step_never_stops_the_cycle(monkeypatch, capsys):
@@ -1029,3 +1040,96 @@ def test_a_routine_wallet_transfer_is_never_a_lead():
     radar.apply_caps(CFG, [big, parked], {})
     assert big["ai_score"] == 65 and big["ai_keep"] == "update" and not big["urgent"]
     assert parked["ai_score"] == 100 and parked["ai_keep"] == "urgent"
+
+
+# ---------------------------------------------------------------- the ledger and the new judge
+def judged(state, alerts, t, monkeypatch, script):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    monkeypatch.setenv("RADAR_FORCE_DIGEST", "0")
+    monkeypatch.setattr(radar, "DEADLINE", [radar.time.time() + 600])
+    http = FakeHttp({"api.anthropic.com": fake_ai(script), "example": FRESH, "fairgambling.com": Resp("", 404)})
+    radar.deliver(CFG, state, http, alerts, t, True)
+    return state
+
+
+CASE = {"kestrel": {"relevance": 3, "gambling_link": "online operator", "who": "kestrel", "who_kind": "crypto_exchange", "act": "hack_or_theft",
+                    "obj": "hot wallet", "tier": 95, "kind": "news_report"},
+        "orbit casino hacked": {"relevance": 3, "gambling_link": "Orbit casino", "who": "orbit", "who_kind": "crypto_casino", "act": "hack_or_theft",
+                                "obj": "hot wallet", "tier": 85, "kind": "news_report"},
+        "orbit charged": {"relevance": 3, "gambling_link": "Orbit casino", "who": "orbit", "who_kind": "crypto_casino", "act": "charge_or_indictment",
+                          "obj": "founders", "tier": 85, "kind": "news_report", "new_fact": "Prosecutors charged two Orbit founders with fraud"},
+        "orbit explained": {"relevance": 3, "gambling_link": "Orbit casino", "who": "orbit", "who_kind": "crypto_casino", "act": "hack_or_theft",
+                            "obj": "hot wallet", "tier": 85, "kind": "opinion_or_explainer"}}
+
+
+def test_the_proof_of_gambling_must_be_in_the_item(monkeypatch, capsys):
+    """An exchange hack the AI files as casino news with top marks: its proof words are not in the item,
+    so it is adjacent news, capped at 60, and never rings."""
+    state = {"digest_slot": radar.digest_due(CFG, {}, T)}
+    judged(state, [radar.Alert(radar.LOW, "news", "n:k1", "Kestrel freezes withdrawals after $14M hot wallet hack - Daily · Daily https://d.example/kestrel")],
+           T, monkeypatch, CASE)
+    s = state["stories"][0]
+    assert s["v"]["rel"] == 1 and s["ai_score"] == 60 and s["ai_keep"] == "update"
+    out = capsys.readouterr().out
+    assert "BREAKING" not in out and "New lead" not in out
+
+
+def test_a_story_is_told_once_and_a_real_step_once_more(monkeypatch, capsys):
+    A = radar.Alert
+    state = {"digest_slot": radar.digest_due(CFG, {}, T)}
+    judged(state, [A(radar.LOW, "news", "n:o1", "Orbit casino hacked for $3M, withdrawals paused - Wire · Wire https://w.example/orbit-hack")], T, monkeypatch, CASE)
+    assert "BREAKING" in capsys.readouterr().out
+    sid = state["stories"][0]["sid"]
+    rec = radar.led_get(state, sid)
+    assert rec["who"] == "orbit" and radar.told_at(rec, ("instant",))
+    # the same hack under another headline, and an explainer about it: sources, never sent
+    judged(state, [A(radar.LOW, "news", "n:o2", "Hackers take $3M from Orbit casino hot wallet - Other · Other https://o.example/orbit"),
+                   A(radar.LOW, "news", "n:o3", "Orbit explained: what the casino hack means for players - Blog · Blog https://b.example/orbit")],
+           T + dt.timedelta(minutes=10), monkeypatch, dict(CASE, **{"orbit casino hot": CASE["orbit explained"]}))
+    out = capsys.readouterr().out
+    assert "BREAKING" not in out and "New lead" not in out
+    assert len([s for s in state["stories"] if s.get("sid") == sid and s.get("ai_score", 0) >= 40]) == 1 and radar.led_get(state, sid)["n"] >= 2
+    # a real new step: charges. It is sent, but not twice within six hours of the first push
+    judged(state, [A(radar.LOW, "news", "n:o4", "Orbit charged: prosecutors indict two founders of the casino - Wire · Wire https://w.example/orbit-charged")],
+           T + dt.timedelta(hours=1), monkeypatch, CASE)
+    step = next(s for s in state["stories"] if s.get("step"))
+    assert step["sid"] == sid and radar.led_get(state, sid)["steps"][-1][1] == "charge_or_indictment"
+    assert "BREAKING" not in capsys.readouterr().out and not step.get("instant")
+    # nothing clears what was told: not even wiping the flags on the stories
+    for s in state["stories"]:
+        for f in ("instant", "lead", "shown"):
+            s.pop(f, None)
+    assert not radar.may_push(state, state["stories"][0], T + dt.timedelta(hours=2))
+    assert radar.may_push(state, step, T + dt.timedelta(hours=8))   # the step may go out once the six hours are over
+
+
+def test_finder_proposes_the_same_event_under_other_words():
+    f = radar.Finder()
+    f.add("s1", "Federal regulator sues the state of Nevaria over its ban on Foresight event contracts")
+    f.add("s2", "Port Alba police arrest 7 foreigners over an online betting site")
+    for i in range(40):
+        f.add(f"x{i}", f"Unrelated company number {i} announces quarterly results in sector {i}")
+    assert f.candidates("Nevaria taken to court by federal regulator in Foresight contracts fight")[0][0] == "s1"
+    assert f.candidates("Seven foreigners held by Port Alba police for running gambling website")[0][0] == "s2"
+    assert not f.candidates("Football club signs new striker from rival")
+
+
+def test_a_new_step_needs_a_fact_that_is_new():
+    rec = {"id": "s1", "line": "Orbit casino hacked for $3M", "head": "", "act": "hack_or_theft", "who": "orbit", "steps": []}
+    assert radar.step_ok(rec, {"new_fact": "Prosecutors charged two founders with fraud", "act": "charge_or_indictment", "who": "orbit"})
+    assert not radar.step_ok(rec, {"new_fact": "The casino was hacked for $3M", "act": "hack_or_theft", "who": "orbit"})
+    assert radar.step_ok(rec, {"new_fact": "The loss is now put at $9M", "act": "hack_or_theft", "who": "orbit"})
+    assert not radar.step_ok(rec, {"new_fact": "", "act": "court_ruling"})
+
+
+def test_the_system_prompt_is_the_same_for_every_batch(monkeypatch):
+    """Anything that changes per batch in the system text would make every call write the prompt cache again."""
+    seen = []
+    monkeypatch.setattr(radar, "ai_call_tool", lambda http, key, acfg, system, user, tool, **k: seen.append(system) or {"quick": [], "full": []})
+    monkeypatch.setattr(radar, "DEADLINE", [radar.time.time() + 600])
+    mk = lambda i: {"check": "news", "key": f"n:{i}", "text": f"Casino story {i} - Wire https://w.example/{i}", "urgent": False, "minor": False, "level": radar.LOW}
+    state = {"fg_index": {"recent": ["Our own headline one"], "all": ["Our own headline one"]}}
+    radar.judge2(CFG, None, [mk(1)], state, "k", CFG.get("ai", {}))
+    state["fg_index"]["recent"] = ["Another headline"]
+    radar.judge2(CFG, None, [mk(2), mk(3)], state, "k", CFG.get("ai", {}))
+    assert len(seen) == 2 and seen[0] == seen[1] and "{tier1}" not in seen[0]
