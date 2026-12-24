@@ -657,6 +657,95 @@ def test_chain_that_fell_behind_resumes_where_the_node_still_answers():
     assert radar.RPC_LOGS["arbitrum"] != radar.RPC["arbitrum"]
 
 
+def chain_cfg(chain="bsc"):
+    return dict(CFG, wallets=[{"name": "Test hot", "chain": chain, "address": "0x" + "ab" * 20}], contracts=[], wallets_csv="none.csv")
+
+
+def test_chain_node_a_few_blocks_behind_is_not_a_fault():
+    head, behind = 1_000_000, 25
+    asked = []
+
+    def node(url, body):
+        if body["method"] == "eth_blockNumber":
+            return {"result": hex(head)}
+        if body["method"] == "eth_getLogs":
+            to = int(body["params"][0]["toBlock"], 16)
+            asked.append(to)
+            if to > head - behind:
+                return {"error": {"message": "block range extends beyond current head block"}}
+            return {"result": []}
+        return {"result": "0x0"}
+    state = {"chainwatch": {"bsc": head - 700}}
+    radar.check_chains(chain_cfg(), state, FakeHttp({"bsc-rpc.publicnode.com": node}), T)
+    assert max(asked) <= head - behind, "the newest blocks are left for the next cycle"
+    assert state["chainwatch"]["bsc"] == head - radar.CHAIN_LAG["bsc"] and "bsc" not in state.get("chain_step", {})
+    assert "fail" not in state["health"]["chain:bsc"] and "chain_gaps" not in state
+    # and when a node is further behind than that, the place is kept and nothing is made smaller or skipped
+    behind = 200
+    state = {"chainwatch": {"bsc": head - 5000}}
+    radar.check_chains(chain_cfg(), state, FakeHttp({"bsc-rpc.publicnode.com": node}), T)
+    assert head - 5000 < state["chainwatch"]["bsc"] <= head - behind and "bsc" not in state.get("chain_step", {})
+    assert "chain_gaps" not in state and "fail" not in state["health"]["chain:bsc"]
+
+
+def test_chain_keeps_its_place_when_a_node_fails_half_way():
+    head, calls = 1_000_000, [0]
+    hot = "0x" + "ab" * 20
+
+    def node(url, body):
+        if body["method"] == "eth_blockNumber":
+            return {"result": hex(head)}
+        if body["method"] == "eth_getLogs":
+            p = body["params"][0]
+            frm = int(p["fromBlock"], 16)
+            if frm > head - 3000:
+                calls[0] += 1
+                if calls[0] <= 2:
+                    return {"error": {"message": "internal error"}}
+            if p["topics"][1] is None:  # deposits: one $1,000 transfer in every span
+                tok = p["address"][0]
+                return {"result": [{"address": tok, "data": hex(1000 * 10 ** radar.MAJOR["bsc"][tok][1]), "topics": [radar.TOPIC["Transfer"], radar.pad("0x" + "cd" * 20), radar.pad(hot)],
+                                    "transactionHash": "0x1", "logIndex": "0x0"}]}
+            return {"result": []}
+        return {"result": "0x0"}
+    state = {"chainwatch": {"bsc": head - 9000}}
+    http = FakeHttp({"bsc-rpc.publicnode.com": node})
+    radar.check_chains(chain_cfg(), state, http, T)
+    mid = state["chainwatch"]["bsc"]
+    assert head - 9000 < mid < head - 2000 and state["health"]["chain:bsc"].get("fail"), "everything before the failure is kept"
+    first = sum(state["flows"][f"bsc:{hot}"].values())
+    radar.check_chains(chain_cfg(), state, http, T)
+    radar.check_chains(chain_cfg(), state, http, T)
+    assert state["chainwatch"]["bsc"] == head - radar.CHAIN_LAG["bsc"]
+    spans = -(-(9000 - radar.CHAIN_LAG["bsc"]) // 2000)
+    total = sum(state["flows"][f"bsc:{hot}"].values())
+    assert first > 0 and round(total) == spans * 1000, "no deposit is counted twice"
+    assert "bsc" not in state.get("chain_step", {})
+
+
+def test_chain_reads_on_next_cycle_when_time_runs_out():
+    head = 1_000_000
+
+    class Short:
+        n = 0
+
+        def ok(self, need=0):
+            self.n += 1
+            return self.n <= 2
+
+    def node(url, body):
+        if body["method"] == "eth_blockNumber":
+            return {"result": hex(head)}
+        return {"result": [] if body["method"] == "eth_getLogs" else "0x0"}
+    state = {"chainwatch": {"bsc": head - 9000}, "chain_step": {"bsc": 250, "polygon": {"n": 500, "at": radar.iso(T - dt.timedelta(hours=30))}}}
+    radar.check_chains(chain_cfg(), state, FakeHttp({"bsc-rpc.publicnode.com": node}), T, budget=Short())
+    assert state["chainwatch"]["bsc"] == head - 9000 + 4000, "two spans read, place kept"
+    assert "bsc" not in state["chain_step"], "a size lowered by the old code is forgotten"
+    assert radar.chain_step(state, "polygon", T) == 2000 and radar.chain_step(state, "etherlink", T) == 500
+    state["chain_step"]["bsc"] = {"n": 250, "at": radar.iso(T)}
+    assert radar.chain_step(state, "bsc", T) == 250
+
+
 def test_date_verdicts_are_matched_by_code(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
     monkeypatch.setattr(radar, "DEADLINE", [radar.time.time() + 600])

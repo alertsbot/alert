@@ -1852,8 +1852,8 @@ RPC_LOGS = {"arbitrum": "https://arb1.arbitrum.io/rpc"}
 CHAIN_WINDOW = {"eth": 9500, "bsc": 9500, "optimism": 9500}
 
 
-def rpc(http, chain, method, params):
-    url = RPC_LOGS.get(chain, RPC[chain]) if method == "eth_getLogs" else RPC[chain]
+def rpc(http, chain, method, params, logs=False):
+    url = RPC_LOGS.get(chain, RPC[chain]) if method == "eth_getLogs" or logs else RPC[chain]
     r = http.post(url, json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, timeout=12)
     j = r.json()
     if "error" in j:
@@ -1968,6 +1968,27 @@ def deposit_drops(cfg, state, watched, t):
 
 
 CHAIN_STEP = {"etherlink": 500}  # blocks per log request where the node allows fewer than 2,000
+# Blocks left unread behind the newest one (about 15 seconds' worth). Public nodes sit behind load balancers:
+# the server that answers the log search is often a few blocks behind the one that gave the newest block,
+# and refuses a search that reaches past its own.
+CHAIN_LAG = {"eth": 2, "polygon": 8, "bsc": 40, "arbitrum": 60, "base": 8, "optimism": 8, "etherlink": 8}
+
+
+def chain_step(state, chain, t):
+    """Blocks per log request for this chain. A size lowered after a node complained is tried at full size
+    again a day later, so one bad hour never slows a chain for good."""
+    steps = state.setdefault("chain_step", {})
+    full = CHAIN_STEP.get(chain, 2000)
+    rec = steps.get(chain)
+    if not isinstance(rec, dict) or t - parse_iso(rec["at"]) > dt.timedelta(hours=24):
+        steps.pop(chain, None)
+        return full
+    return max(50, min(full, int(rec["n"])))
+
+
+def chain_gap(state, chain, blocks, t):
+    g = state.setdefault("chain_gaps", {}).get(chain)
+    state["chain_gaps"][chain] = {"blocks": blocks + (g["blocks"] if g else 0), "at": iso(t)}
 
 
 def check_chains(cfg, state, http, t, budget=None, base_dir="."):
@@ -1975,7 +1996,9 @@ def check_chains(cfg, state, http, t, budget=None, base_dir="."):
     - big stablecoin/WETH outflows from any watched wallet; HIGH when the receiver
       is a fresh address or a known mixer/bridge (classic hot wallet hack shape)
     - admin events on watched contracts (owner/role change, upgrade, pause)
-    - a watched contract sending out most of a token balance (Betfin LP drain shape)"""
+    - a watched contract sending out most of a token balance (Betfin LP drain shape)
+    Blocks are read in spans; the place is kept after every finished span, so a cycle that runs out of
+    time, or a node that fails half-way, costs nothing: the next cycle reads on from there."""
     ccfg = cfg.get("chains", {})
     st = state.setdefault("chainwatch", {})
     alerts = []
@@ -1990,18 +2013,123 @@ def check_chains(cfg, state, http, t, budget=None, base_dir="."):
     moves = []
     hist_all = state.setdefault("outhist", {})
     chains = [c for c in RPC if c in watched or c in contracts]
-    steps = state.setdefault("chain_step", {})  # blocks per log request, per chain (some nodes allow fewer)
     max_run = ccfg.get("max_blocks_per_run", 20000)
+    day = f"{t:%Y-%m-%d}"
+
+    def span(chain, frm, to, step, undo):
+        """Everything in blocks frm..to of one chain: (alerts, moves, deposits). Raises when the node fails."""
+        nonlocal ethp
+        out, mv, dep = [], [], {}
+        addrs = list(watched.get(chain, {}))
+        toks = list(MAJOR.get(chain, {}))
+        # 1. outflows from watched wallets, major tokens, wallets OR-ed in chunks
+        for i in range(0, len(addrs), 100):
+            part = addrs[i:i + 100]
+            for l in scan_logs(http, chain, frm, to, toks, [TOPIC["Transfer"], [pad(a) for a in part]], step):
+                sym, dec, px = MAJOR[chain][l["address"].lower()]
+                if px is None:
+                    if ethp is None:
+                        ethp = eth_price(http)
+                    px = ethp
+                usd = int(l["data"], 16) / 10 ** dec * px
+                src, dst = unpad(l["topics"][1]), unpad(l["topics"][2])
+                name, kind, wmin = watched[chain].get(src, ("?", "hot", 0))
+                floor = wmin if kind in ("parked", "suspect") and wmin else min_usd
+                if usd < min(floor, ccfg.get("look_min_usd", 25000)):
+                    continue  # too small to matter for anyone
+                tag, level, fresh, extra = "", LOW, False, ""
+                if dst in mixers:
+                    tag, level = f" to {mixers[dst]}", HIGH
+                else:
+                    try:
+                        n = int(rpc(http, chain, "eth_getTransactionCount", [dst, "latest"]), 16)
+                        code = rpc(http, chain, "eth_getCode", [dst, "latest"])
+                        if n <= fresh_max and code in ("0x", "0x0"):
+                            tag, level, fresh = f" to a FRESH address ({n} txs)", HIGH, True
+                    except Exception:
+                        pass
+                # how much of the wallet's balance left in one go (hacks empty wallets; withdrawals don't)
+                try:
+                    bal = int(rpc(http, chain, "eth_call", [{"to": l["address"], "data": "0x70a08231" + pad(src)[2:]}, "latest"]), 16) / 10 ** dec * px
+                    share = usd / (usd + bal) if usd + bal else 0
+                    if share >= ccfg.get("share_urgent", 0.4):
+                        extra += f" [{share:.0%} OF ITS BALANCE]"
+                except Exception:
+                    pass
+                # compared with this wallet's own payments over the last 30 days
+                hk = f"{chain}:{src}"
+                undo.setdefault(hk, list(hist_all[hk]) if hk in hist_all else None)
+                hist = [h for h in hist_all.get(hk, []) if t - parse_iso(h[0]) < dt.timedelta(days=30)]
+                biggest = max((h[1] for h in hist), default=0)
+                if biggest and usd >= 3 * biggest:
+                    extra += f" [{usd / biggest:.0f}X ITS BIGGEST IN 30 DAYS]"
+                hist.append((iso(t), usd))
+                hist_all[hk] = sorted(hist, key=lambda h: -h[1])[:20]
+                if usd < floor and "OF ITS BALANCE" not in extra and not ("ITS BIGGEST" in extra and fresh) \
+                        and dst not in mixers:
+                    continue  # below the size bar and nothing unusual about it
+                if kind == "parked":
+                    level = HIGH
+                elif kind == "suspect":
+                    level, extra = HIGH, extra + " [SUSPECT WALLET MOVED]"
+                elif not tag and usd >= ccfg.get("big_payout_usd", 2_000_000):
+                    tag, level = " (possible big win payout or treasury move)", HIGH
+                mv.append((chain, src, dst, usd, fresh, name))
+                if fresh and usd >= ccfg.get("suspect_min_usd", 100_000):
+                    state.setdefault("suspects", {}).setdefault(f"{chain}:{dst}", {
+                        "name": f"New wallet that got ${usd:,.0f} from {name}", "until": iso(t + dt.timedelta(hours=72))})
+                out.append(Alert(level, "chain", f"out:{l['transactionHash']}:{l['logIndex']}",
+                    f"OUTFLOW: {name} sent ${usd:,.0f} {sym}{tag}{extra} on {chain}. "
+                    f"{EXPLORER[chain]}/tx/{l['transactionHash']}"))
+        # 1b. deposits into hot wallets: daily USD tally, used to spot a collapse in deposits (Betfin shape)
+        hot = [a for a in addrs if watched[chain][a][1] not in ("parked", "suspect")]
+        for i in range(0, len(hot), 100):
+            part = hot[i:i + 100]
+            for l in scan_logs(http, chain, frm, to, toks, [TOPIC["Transfer"], None, [pad(a) for a in part]], step):
+                if len(l.get("topics", [])) < 3:
+                    continue
+                dst = unpad(l["topics"][2])
+                if dst not in watched[chain]:
+                    continue
+                sym, dec, px = MAJOR[chain][l["address"].lower()]
+                if px is None:
+                    if ethp is None:
+                        ethp = eth_price(http)
+                    px = ethp
+                dep[f"{chain}:{dst}"] = dep.get(f"{chain}:{dst}", 0) + int(l["data"], 16) / 10 ** dec * px
+        # 2 + 3. watched contracts
+        for c in contracts.get(chain, []):
+            a = c["address"].lower()
+            for l in scan_logs(http, chain, frm, to, a, [list(ADMIN_TOPICS)], step):
+                ev = ADMIN_TOPICS.get(l["topics"][0], "admin event")
+                out.append(Alert(HIGH, "chain", f"adm:{l['transactionHash']}:{l['logIndex']}",
+                    f"CONTRACT {ev.upper()}: {c['name']} ({chain} {a[:10]}…) {EXPLORER[chain]}/tx/{l['transactionHash']}"))
+            ctoks = list({x.lower() for x in c.get("tokens", [])} | set(MAJOR.get(chain, {})))
+            for l in scan_logs(http, chain, frm, to, ctoks, [TOPIC["Transfer"], pad(a)], step):
+                amt = int(l["data"], 16)
+                try:
+                    bal = int(rpc(http, chain, "eth_call", [{"to": l["address"], "data": "0x70a08231" + pad(a)[2:]}, "latest"]), 16)
+                except Exception:
+                    continue
+                share = amt / (amt + bal) if amt + bal else 0
+                if share >= c.get("drain_share", 0.5) and amt > 0:
+                    sym = MAJOR.get(chain, {}).get(l["address"].lower(), (l["address"][:10],))[0]
+                    out.append(Alert(HIGH, "chain", f"drain:{l['transactionHash']}:{l['logIndex']}",
+                        f"CONTRACT DRAINED: {c['name']} sent {share:.0%} of its {sym} balance to {unpad(l['topics'][2])} "
+                        f"on {chain}. {EXPLORER[chain]}/tx/{l['transactionHash']}"))
+        return out, mv, dep
 
     def one(chain):
-        nonlocal ethp
         out = []
         try:
             head = int(rpc(http, chain, "eth_blockNumber", []), 16)
+            if chain in RPC_LOGS:  # the node that searches logs has its own newest block
+                head = min(head, int(rpc(http, chain, "eth_blockNumber", [], logs=True), 16))
         except Exception as e:
             log(f"chain {chain}: {e}")
             record_health(state, f"chain:{chain}", False, t)
             return out
+        head -= CHAIN_LAG.get(chain, 5)
         cur = st.get(chain)
         if cur is None:
             st[chain] = head
@@ -2011,136 +2139,52 @@ def check_chains(cfg, state, http, t, budget=None, base_dir="."):
             # Too far behind (the radar was off, or the node refused for a while). Free nodes only serve
             # recent blocks, so an older gap can never be read: the watch resumes at the oldest block that
             # can still be read, instead of asking for the same old blocks, and failing, forever.
-            state.setdefault("chain_gaps", {})[chain] = {"blocks": head - cur - (window - 500), "at": iso(t)}
+            chain_gap(state, chain, head - cur - (window - 500), t)
             cur = st[chain] = head - (window - 500)
-        frm, to = cur + 1, min(head, cur + max_run)
-        if frm > to:
+        step = chain_step(state, chain, t)
+        flows = state.setdefault("flows", {})
+        b, to, failed = cur + 1, head, None
+        while b <= to:
+            if budget and not budget.ok(8):
+                break  # out of time: the place is kept, the next cycle reads on
+            e = min(to, b + step - 1)
+            undo = {}
+            try:
+                got, mv, dep = span(chain, b, e, step, undo)
+            except Exception as ex:
+                for hk, was in undo.items():  # a half-read span is read again: nothing of it is kept
+                    if was is None:
+                        hist_all.pop(hk, None)
+                    else:
+                        hist_all[hk] = was
+                failed = ex
+                break
+            out += got
+            moves.extend(mv)
+            for k, usd in dep.items():
+                rec = flows.setdefault(k, {})
+                rec[day] = rec.get(day, 0) + usd
+            st[chain] = e
+            b = e + 1
+        if failed is None:
             record_health(state, f"chain:{chain}", True, t)
             return out
-        step = int(steps.get(chain, CHAIN_STEP.get(chain, 2000)))
-        whole = True  # False when the time ran out part-way: the same blocks are read again next cycle
-        try:
-            # 1. outflows from watched wallets, major tokens, wallets OR-ed in chunks
-            addrs = list(watched.get(chain, {}))
-            toks = list(MAJOR.get(chain, {}))
-            for i in range(0, len(addrs), 100):
-                if budget and not budget.ok(4):
-                    whole = False
-                    break
-                part = addrs[i:i + 100]
-                for l in scan_logs(http, chain, frm, to, toks, [TOPIC["Transfer"], [pad(a) for a in part]], step):
-                    sym, dec, px = MAJOR[chain][l["address"].lower()]
-                    if px is None:
-                        if ethp is None:
-                            ethp = eth_price(http)
-                        px = ethp
-                    usd = int(l["data"], 16) / 10 ** dec * px
-                    src, dst = unpad(l["topics"][1]), unpad(l["topics"][2])
-                    name, kind, wmin = watched[chain].get(src, ("?", "hot", 0))
-                    floor = wmin if kind in ("parked", "suspect") and wmin else min_usd
-                    if usd < min(floor, ccfg.get("look_min_usd", 25000)):
-                        continue  # too small to matter for anyone
-                    tag, level, fresh, extra = "", LOW, False, ""
-                    if dst in mixers:
-                        tag, level = f" to {mixers[dst]}", HIGH
-                    else:
-                        try:
-                            n = int(rpc(http, chain, "eth_getTransactionCount", [dst, "latest"]), 16)
-                            code = rpc(http, chain, "eth_getCode", [dst, "latest"])
-                            if n <= fresh_max and code in ("0x", "0x0"):
-                                tag, level, fresh = f" to a FRESH address ({n} txs)", HIGH, True
-                        except Exception:
-                            pass
-                    # how much of the wallet's balance left in one go (hacks empty wallets; withdrawals don't)
-                    try:
-                        bal = int(rpc(http, chain, "eth_call", [{"to": l["address"], "data": "0x70a08231" + pad(src)[2:]}, "latest"]), 16) / 10 ** dec * px
-                        share = usd / (usd + bal) if usd + bal else 0
-                        if share >= ccfg.get("share_urgent", 0.4):
-                            extra += f" [{share:.0%} OF ITS BALANCE]"
-                    except Exception:
-                        pass
-                    # compared with this wallet's own payments over the last 30 days
-                    hk = f"{chain}:{src}"
-                    hist = [h for h in hist_all.get(hk, []) if t - parse_iso(h[0]) < dt.timedelta(days=30)]
-                    biggest = max((h[1] for h in hist), default=0)
-                    if biggest and usd >= 3 * biggest:
-                        extra += f" [{usd / biggest:.0f}X ITS BIGGEST IN 30 DAYS]"
-                    hist.append((iso(t), usd))
-                    hist_all[hk] = sorted(hist, key=lambda h: -h[1])[:20]
-                    if usd < floor and "OF ITS BALANCE" not in extra and not ("ITS BIGGEST" in extra and fresh) \
-                            and dst not in mixers:
-                        continue  # below the size bar and nothing unusual about it
-                    if kind == "parked":
-                        level = HIGH
-                    elif kind == "suspect":
-                        level, extra = HIGH, extra + " [SUSPECT WALLET MOVED]"
-                    elif not tag and usd >= ccfg.get("big_payout_usd", 2_000_000):
-                        tag, level = " (possible big win payout or treasury move)", HIGH
-                    moves.append((chain, src, dst, usd, fresh, name))
-                    if fresh and usd >= ccfg.get("suspect_min_usd", 100_000):
-                        state.setdefault("suspects", {}).setdefault(f"{chain}:{dst}", {
-                            "name": f"New wallet that got ${usd:,.0f} from {name}", "until": iso(t + dt.timedelta(hours=72))})
-                    out.append(Alert(level, "chain", f"out:{l['transactionHash']}:{l['logIndex']}",
-                        f"OUTFLOW: {name} sent ${usd:,.0f} {sym}{tag}{extra} on {chain}. "
-                        f"{EXPLORER[chain]}/tx/{l['transactionHash']}"))
-            # 1b. deposits into hot wallets: daily USD tally, used to spot a collapse in deposits (Betfin shape)
-            hot = [a for a in addrs if watched[chain][a][1] not in ("parked", "suspect")]
-            flows = state.setdefault("flows", {})
-            day = f"{t:%Y-%m-%d}"
-            for i in range(0, len(hot), 100):
-                if budget and not budget.ok(4):
-                    whole = False
-                    break
-                part = hot[i:i + 100]
-                for l in scan_logs(http, chain, frm, to, toks, [TOPIC["Transfer"], None, [pad(a) for a in part]], step):
-                    if len(l.get("topics", [])) < 3:
-                        continue
-                    dst = unpad(l["topics"][2])
-                    if dst not in watched[chain]:
-                        continue
-                    sym, dec, px = MAJOR[chain][l["address"].lower()]
-                    if px is None:
-                        if ethp is None:
-                            ethp = eth_price(http)
-                        px = ethp
-                    rec = flows.setdefault(f"{chain}:{dst}", {})
-                    rec[day] = rec.get(day, 0) + int(l["data"], 16) / 10 ** dec * px
-            # 2 + 3. watched contracts
-            for c in contracts.get(chain, []):
-                if budget and not budget.ok(4):
-                    whole = False
-                    break
-                a = c["address"].lower()
-                for l in scan_logs(http, chain, frm, to, a, [list(ADMIN_TOPICS)], step):
-                    ev = ADMIN_TOPICS.get(l["topics"][0], "admin event")
-                    out.append(Alert(HIGH, "chain", f"adm:{l['transactionHash']}:{l['logIndex']}",
-                        f"CONTRACT {ev.upper()}: {c['name']} ({chain} {a[:10]}…) {EXPLORER[chain]}/tx/{l['transactionHash']}"))
-                toks = list({x.lower() for x in c.get("tokens", [])} | set(MAJOR.get(chain, {})))
-                for l in scan_logs(http, chain, frm, to, toks, [TOPIC["Transfer"], pad(a)], step):
-                    amt = int(l["data"], 16)
-                    try:
-                        bal = int(rpc(http, chain, "eth_call", [{"to": l["address"], "data": "0x70a08231" + pad(a)[2:]}, "latest"]), 16)
-                    except Exception:
-                        continue
-                    share = amt / (amt + bal) if amt + bal else 0
-                    if share >= c.get("drain_share", 0.5) and amt > 0:
-                        sym = MAJOR.get(chain, {}).get(l["address"].lower(), (l["address"][:10],))[0]
-                        out.append(Alert(HIGH, "chain", f"drain:{l['transactionHash']}:{l['logIndex']}",
-                            f"CONTRACT DRAINED: {c['name']} sent {share:.0%} of its {sym} balance to {unpad(l['topics'][2])} "
-                            f"on {chain}. {EXPLORER[chain]}/tx/{l['transactionHash']}"))
-            if whole:
-                st[chain] = to
+        msg = str(failed).lower()
+        if any(w in msg for w in ("beyond current head", "invalid block range", "header not found", "unknown block")):
+            # the node that answered is a few blocks behind the newest block: not a fault, the next cycle reads on
             record_health(state, f"chain:{chain}", True, t)
-        except Exception as e:
-            log(f"chain {chain}: {e}")  # cursor not moved: retried next run
+            return out
+        log(f"chain {chain}: {failed}")
+        if any(w in msg for w in ("archive", "pruned", "missing trie")):
+            # the node no longer serves the blocks the place points at: resume near the head
+            chain_gap(state, chain, max(0, head - 300 - st[chain]), t)
+            st[chain] = max(st[chain], head - 300)
             record_health(state, f"chain:{chain}", False, t)
-            msg = str(e).lower()
-            if "archive" in msg or "pruned" in msg or "missing trie" in msg or "header not found" in msg:
-                # the node no longer serves the blocks the cursor points at: resume near the head
-                state.setdefault("chain_gaps", {})[chain] = {"blocks": head - cur, "at": iso(t)}
-                st[chain] = max(cur, head - 300)
-            elif any(w in msg for w in ("too large", "block range", "limit", "more than", "exceed", "timeout", "timed out")):
-                steps[chain] = max(50, step // 2)  # smaller requests from the next cycle on
+        else:
+            record_health(state, f"chain:{chain}", False, t)
+            if "rate" not in msg and any(w in msg for w in ("too large", "too many", "block range", "limit", "more than", "exceed",
+                                                            "response size", "timeout", "timed out")):
+                state["chain_step"][chain] = {"n": max(50, step // 2), "at": iso(t)}  # smaller requests for a day
         return out
 
     with ThreadPoolExecutor(len(chains) or 1) as ex:
