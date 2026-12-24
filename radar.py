@@ -1853,13 +1853,14 @@ def pacer_feeds(ccfg, st, seen, http, t, cur, budget=None):
             doc = (re.search(r"\[([^\]]{3,120})\]", desc) or [0, ""])[1].strip()
             link = html.unescape((re.search(r"<link>(.*?)</link>", item, re.S) or [0, ""])[1]).strip()
             case = (re.match(r"\S+", title) or [""])[0]
-            k = "pc:" + hashlib.sha1(f"{court}|{case}|{doc.lower()}".encode()).hexdigest()[:14]
+            d = parse_any_date((re.search(r"<pubDate>(.*?)</pubDate>", item, re.S) or [0, ""])[1])
+            # the day is part of the key: the second "Opinion and Order" in a case has the same name as the first
+            k = "pc:" + hashlib.sha1(f"{court}|{case}|{doc.lower()}|{d.date().isoformat() if d else ''}".encode()).hexdigest()[:14]
             if k in seen:
                 continue
             seen.add(k)
             if first or not doc or PACER_SKIP_RE.search(doc) or not PACER_DOC_RE.search(doc):
                 continue
-            d = parse_any_date((re.search(r"<pubDate>(.*?)</pubDate>", item, re.S) or [0, ""])[1])
             when = f" Filed {d.day} {d:%b %Y}." if d else ""
             alerts.append(Alert(LOW, "pages", "court:" + k, f"US FEDERAL COURT FILING ({court.upper()}): {title[:170]}: {doc}.{when} {link}"))
     return alerts
@@ -3011,7 +3012,9 @@ STRONG_EN = (r"hack|exploit|drain|stolen|steal|breach|attacker|arrest|raid|charg
 REL_RE = re.compile(r"casino|gambl|betting|bookmaker|sportsbook|igaming|i-gaming|slot machine|online slots|poker|lotter|"
                     r"prediction market|sweepstakes|wager|bet365|betway|draftkings|fanduel|betmgm|kalshi|polymarket|"
                     r"crypto casino|gaming licen|gaming commission|gaming authority|curacao|curaçao|anjouan|ukgc|"
-                    r"responsible gaming|match.fixing|spot.fixing|illegal betting|online gaming", re.I)
+                    r"responsible gaming|match.fixing|spot.fixing|illegal betting|online gaming|"
+                    r"\bpagcor\b|\bmga\b|kansspelautoriteit|\banj\b|spelinspektionen|\bagco\b|\bacma\b|\bdgoj\b|\bonjn\b|\bgrai\b|"
+                    r"gambling (commission|regulator|authority)|gaming (control|regulator)|player funds|payout delays?", re.I)
 CRYPTO_RE = re.compile(r"crypto|bitcoin|ethereum|solana|tron|usdt|usdc|stablecoin|token|defi|wallet|exchange|bridge|protocol|"
                        r"blockchain|web3|on-chain|onchain", re.I)
 SPORT_RE = re.compile(r"\b(vs\.?|match|league|season|coach|striker|goal|fans|player|derby|clásico|classico|semifinal|final|"
@@ -3023,7 +3026,10 @@ SPORT_EXTRA = re.compile(r"\b(libertadores|home runs?|innings|touchdown|quarterb
                          r"premier league|la liga|serie a|bundesliga|champions league|copa|world cup|grand prix|nba|nfl|mlb|nhl|"
                          r"ufc|duel|matchday|scored|halftime|overtime|hat-?trick|squad|olympic)\b", re.I)
 BUSINESS_RE = re.compile(r"casino|gambl|igaming|licen|regulat|illegal|crypto|hack|police|arrest|raid|\bfined?\b|\bbans?\b|banned|"
-                         r"court|lawsuit|sued|\btax|sponsor|acqui|merger|\bceo\b|layoff|fixing|integrity|suspicious bet|prediction market", re.I)
+                         r"court|lawsuit|sued|\btax|sponsor|acqui|merger|\bceo\b|layoff|fixing|integrity|suspicious bet|prediction market|"
+                         # "player" is a sport word and a gambling word: a regulator, payouts or funds next to it make it ours
+                         r"\bpagcor\b|\bmga\b|kansspelautoriteit|\banj\b|spelinspektionen|\bagco\b|\bacma\b|\bdgoj\b|\bonjn\b|"
+                         r"operators?\b|payouts?\b|withdrawals?\b|player funds|\bfrozen\b", re.I)
 GAMBLING_HACK_RE = re.compile(r"casino|gambl|\bbet|dice|lotter|bankroll|sportsbook|poker|\bstake\b|prediction|kalshi|polymarket|"
                               r"igaming|slots?\b|wager", re.I)
 
@@ -3093,7 +3099,7 @@ def classify(cfg, it):
     if it["check"] == "forum":
         return "major" if (strong_brand or REL_RE.search(head) or TROUBLE_RE.search(head)) else "minor"
     if strong_brand or REL_RE.search(head):
-        if SPORT_RE.search(head) and not (strong_brand or re.search(r"casino|gambl|igaming|licen|regulat|illegal|crypto", head, re.I)):
+        if SPORT_RE.search(head) and not (strong_brand or BUSINESS_RE.search(head)):
             return "minor"  # match reports and tips that mention betting in passing
         if TIPS_RE.search(head) and not strong_brand:
             return "minor"
@@ -3384,6 +3390,28 @@ def led_attach(state, it, st, t):
                 rec["official"] = True
 
 
+def literal_copy(it, m):
+    """The same headline with no number and no step word that the stored story lacks."""
+    return not (id_numbers(it["text"]) - id_numbers(m["text"] + " . " + (m.get("line") or ""))) \
+        and not ((head_stems(it["text"]) & STEP_STEMS) - head_stems(m["text"]))
+
+
+OBJ_STOP = {"gambling", "online", "betting", "casino", "website", "site", "sites", "illegal", "ring", "network", "case", "probe", "the", "of", "in"}
+
+
+def led_twin(state, v, t, hours=36):
+    """A record made in the last day and a half for the same event (same actor, same kind of act, a shared naming
+    word in the other party). The judge reads a batch without the records that batch is about to create, so two
+    outlets on one new event both come back as new events."""
+    for r in reversed(state.get("ledger", [])):
+        if r.get("fg") or not r.get("who") or t - parse_iso(r["first"]) > dt.timedelta(hours=hours):
+            continue
+        shared = (set(str(v.get("obj") or "").lower().split()) & set(r.get("obj", "").lower().split())) - OBJ_STOP
+        if shared and same_key(r, v, t):
+            return r
+    return None
+
+
 def prefold(state, items, t):
     """A literal copy of a story that is already judged (the same headline from another site) is counted as
     one more source without asking the AI again. One event used to be judged, and paid for, seventeen times,
@@ -3423,6 +3451,15 @@ def add_to_stories(state, items, t, keep_hours=48, low_cap=65):
     for it in items:
         sig = story_sig(it)
         match = next((s for s in stories if same_story((s["check"], set(s["sig"])), sig)), None)
+        if match is not None and it.get("v") and it.get("link") in ("new_step", "new_event") and not literal_copy(it, match):
+            # The judge read it and called it a new step or a new event, and it is not a plain copy: shared headline
+            # words are no reason to count it as a source (a ruling shares most of its headline with the suit, a
+            # second raid with the first; both used to vanish here without ever being told).
+            match = None
+        if match is None and it.get("link") == "new_event" and it.get("v") and it["check"] not in HARD_CHECKS:
+            twin = led_twin(state, it["v"], t)
+            if twin is not None:
+                match = next((s for s in reversed(stories) if s.get("sid") == twin["id"] and not s.get("step")), None)
         if match is None and it.get("link") == "same_report" and it.get("sid"):
             # the AI placed it on a story it was shown: one more source of that story, whatever the headline says
             match = next((s for s in reversed(stories) if s.get("sid") == it["sid"] and not s.get("step")), None)
@@ -3969,6 +4006,8 @@ def junk(s):
     head = disp(s, 400)[0]
     if s["check"] in ("wallets",) or JUNK_RE.search(head) or JUNK_RE.search(txt):
         return True
+    if s["check"] in ("news", "outlets", "telegram", "x", "forum") and casino_the_grocer(txt):
+        return True  # also for stories judged before the rule existed: never listed, never a lead
     if s["text"].startswith("[courtlistener") and DOCKET_RE.search(txt):
         return True
     if s["check"] == "message":
@@ -4363,7 +4402,10 @@ def ai_call_tool(http, key, acfg, system, user, tool, max_tokens=None, lists=("i
     if "strict" in AI_OFF and tool.get("strict"):
         tool = {k: v for k, v in tool.items() if k != "strict"}
     body = {"model": model, "max_tokens": max_tokens or acfg.get("max_tokens", 8000),
-            "system": _system(system, acfg.get("cache_1h", True)), "messages": [{"role": "user", "content": user}],
+            # the gate and the editor run a few times a day, hours apart: a one-hour cache entry is written at twice
+            # the input price and never read
+            "system": [{"type": "text", "text": system}] if big else _system(system, acfg.get("cache_1h", True)),
+            "messages": [{"role": "user", "content": user}],
             "tools": [tool], "tool_choice": {"type": "auto"} if big or "forced:" + model in AI_OFF else {"type": "tool", "name": tool["name"]}}
     if body["tool_choice"]["type"] == "auto":
         body["messages"][0]["content"] = user + f"\n\nAnswer by calling the {tool['name']} tool."
@@ -4469,10 +4511,17 @@ def ai_review(cfg, http, items, state=None):
         jm = spend < 0.8 * cap * (d.day / days)
     minors = [it for it in items if it.get("minor") and it["check"] not in HARD_CHECKS and it["check"] != "wallets"
               and not (SPORT_EXTRA.search(it["text"]) or TIPS_RE.search(it["text"]) or PROMO_RE.search(it["text"]))]
+    minors.sort(key=lambda it: not CORE_RE.search(it["text"]))  # the ones that name gambling first: the limit used to be spent in feed order
     minors = set(map(id, minors[:acfg.get("minor_per_run", 60)])) if jm else set()
     cands = [it for it in items if (not it.get("minor") or it["check"] in HARD_CHECKS or id(it) in minors) and not it.get("folded")]
     if spend >= cap:
+        n_all = len(cands)
         cands = [it for it in cands if it.get("big") or it["check"] in HARD_CHECKS]  # over budget: big names only
+        if state is not None:
+            b = state.setdefault("ai_budget", {"since": iso(now()), "skipped": 0})
+            b["skipped"] = b.get("skipped", 0) + n_all - len(cands)
+    elif state is not None:
+        state.pop("ai_budget", None)
     cands.sort(key=lambda it: (not it.get("big"), not it.get("urgent"), it["check"] not in HARD_CHECKS))
     batch = cands[:acfg.get("max_items", 80)]
     for it in cands[len(batch):]:
@@ -4950,8 +4999,8 @@ TIER1_KEYS = {re.sub(r"[^a-z0-9]", "", x.lower()) for x in TIER1} | {"stakecom",
 JUDGE_SYSTEM = """You are the desk editor of a news radar with one reader: a journalist at an independent outlet that checks crypto casinos against on-chain data and documents. The reader also covers prediction markets and the wider gambling industry. The radar collects thousands of headlines, posts, register changes and on-chain alerts a day. You read each new item and answer fixed questions about it. Program code turns your answers into a score and decides what reaches the reader's phone, so answer what the item says and nothing more. Never raise an answer to be safe: a phone that buzzes for nothing costs the reader as much as a missed story.
 
 THE BEAT
-List 1, core: crypto casinos (tier 1: {tier1}), other online casinos and sportsbooks, sweepstakes and social casinos, prediction markets (Kalshi, Polymarket and others; they are finance and law, not casinos), and the people and firms around them: owners, staff, streamers and promoters they pay, payment providers that serve them, and the regulators that license or police them (Curacao, Anjouan, Malta, UKGC, US states, the CFTC).
-List 2, gambling but off core: land-based casinos, lotteries, betting shops, local illegal betting rings, match fixing, game suppliers, affiliates, gambling harm and research.
+List 1, core: crypto casinos (tier 1: {tier1}), other online casinos and sportsbooks that hold a licence or take players in more than one country, sweepstakes and social casinos, prediction markets (Kalshi, Polymarket and others; they are finance and law, not casinos), and the people and firms around them: owners, staff, streamers and promoters they pay, payment providers and banks that serve them or cut them off, and any regulator, court, lawmaker or government acting on ONLINE gambling or prediction markets in any country (a licence, a ban, a blocklist, a bill, a tax, a fine, a suit).
+List 2, gambling but off core: land-based casinos, lotteries, betting shops, illegal gambling that serves one country and names no international operator (a local betting ring, a "gambling website" bust, its admins, promoters and money mules), match fixing, game suppliers, affiliates, gambling harm and research, and rules that touch only land-based gambling or lotteries.
 List 3, adjacent with no gambling in it: crypto exchanges, DeFi, tokens, stablecoin freezes, fintech, streaming platforms, esports, sport.
 Watched brands (each one is core): {brands}
 
@@ -4963,20 +5012,20 @@ QUESTION 1. RELEVANCE, 0 to 3
 2 = list 2.
 1 = list 3: there is no gambling operator, product, regulator, law or bet in the item.
 0 = none of the lists.
-The link test. To answer 2 or 3 you must copy into gambling_link the exact words from the item that make it gambling news, for example "crypto casino", "sportsbook", "Kalshi", "illegal betting", or a watched brand. If you cannot copy such words, the answer is 1 or 0 and gambling_link is "". The words crypto, exchange, wallet, withdrawals, hack, token and bet used as a figure of speech are not gambling words. A crypto exchange, bridge or lender is relevance 1 however big its hack, unless the item itself ties it to gambling.
+The link test. To answer 2 or 3 you must copy into gambling_link the exact words from the item that make it gambling news, for example "crypto casino", "sportsbook", "Kalshi", "illegal betting", or a watched brand. If you cannot copy such words, the answer is 1 or 0 and gambling_link is "". The words crypto, exchange, wallet, withdrawals, hack, token and bet used as a figure of speech are not gambling words. A crypto exchange, bridge or lender is relevance 1 however big its hack, unless the item itself ties it to gambling. A name is not a subject: the French supermarket group Casino (Casino Guichard, Groupe Casino, renamed Plesio, owner Kretinsky, chains Monoprix and Franprix), a film or song called Casino, a "stake" in a company and a political "gamble" are relevance 0, and "Casino" as that company's name is never a gambling_link.
 
 QUESTION 2. KNOWN OR NEW
 same_report: a known story already covers this event and the item adds no new fact. Another outlet, another language, a later date, a longer article, a recap, a timeline, an explainer, a reaction from someone not involved, a forum thread about it: all same_report. Give the story id.
-new_step: the item belongs to a known story and contains a fact that story's line does not have, of one of these kinds: (a) the next procedural step (probe, then raid or arrest, then charge, trial, verdict, sentence, appeal; filing, then hearing, ruling, appeal; bill proposed, then passed, signed, in force; hack, then funds moving, then recovery or compensation; deal announced, then completed or cancelled); (b) a first hard number, or a number that changes the size of the story by a quarter or more; (c) a newly named operator, person or authority; (d) the first official confirmation or denial of something that was only reported or alleged; (e) money moving on-chain. Give the story id and write the new fact in new_fact in at most 15 words. If you cannot write the new fact, it is same_report.
+new_step: the item belongs to a known story and contains a fact that story's line does not have, of one of these kinds: (a) the next procedural step (probe, then raid or arrest, then charge, trial, verdict, sentence, appeal; filing, then hearing, ruling, appeal; bill proposed, then passed, signed, in force; hack, then funds moving, then recovery or compensation; deal announced, then completed or cancelled); (b) a first hard number of money or people, or one that changes the size of the story by a quarter or more (a date, a bill number or an age is not such a number); (c) a newly named operator, suspect or authority that now acts in the case (never a lawyer, a spokesperson, a commentator or the outlet); (d) the first official confirmation or denial of something that was only reported or alleged; (e) money moving on-chain. Give the story id and write the new fact in new_fact in at most 15 words: a fact about the event, never about the coverage ("another outlet confirms", "a Russian-language report repeats", "more details" are same_report). If the known story's own line already says what you would write, or you cannot write the new fact, it is same_report. In doubt between new_step and same_report: same_report.
 new_event: no known story covers it. story is "".
 The same event keeps its actor, its numbers and its date. Same country and same kind of event is not enough: two raids in two cities are two events, and two states suing one company are two events.
-Old news: if the item shows that the event became public more than 7 days before TODAY (a past date, "earlier this month", "last year") and it is not a new step, put that date in when and choose tier 20.
+Old news: if the item shows that the event became public more than 7 days before TODAY and it is not a new step, put that date in when (for "earlier this month" or "last year" the first day of that period) and choose the tier as for any item: code lowers old news.
 
 QUESTION 3. THE EVENT KEY
-who: the main actor or target in its usual short form, lowercase: "stake", "kalshi", "ukgc". The operator, never the outlet. For a raid on an unnamed ring write the authority: "thai police".
+who: the main actor or target in its usual short form, lowercase: "stake", "kalshi", "ukgc". The operator, never the outlet. A person by name, never by title: "dana white", not "ufc ceo". For a raid on an unnamed ring write the authority: "thai police".
 who_kind: what that actor is.
 act: the one action that best names the event.
-obj: one to four lowercase words for the other party, place or thing: "california", "plinko rtp", "pattaya", "ac milan".
+obj: one to four lowercase words for the other party, place or thing: "california", "plinko rtp", "pattaya", "ac milan". For police and court actions always the place or the named suspect, never a general word such as "gambling website".
 when: the day the event became public, as YYYY-MM-DD, if the item shows it; otherwise "".
 amount: the main figure as written, short: "$13.6M", "EUR 150M", "83 people"; "" if none.
 Use the same who, act and obj for every item about the same event.
@@ -4984,11 +5033,11 @@ Use the same who, act and obj for every item about the same event.
 QUESTION 4. THE TIER
 Choose the tier by what happened, for this reader, as if you were the first to see it. Code applies caps afterwards for relevance, repeats and opinion pieces, so do not lower the tier for those reasons yourself.
 95. Stop and write now. New, confirmed, on list 1, and big: a tier 1 casino or a prediction market hacked, drained, insolvent, seized or shut; its founders arrested or charged; an operator admitting its games paid less than stated with $1M or more owed to players; $10M or more stolen from any gambling operator; a leak of a tier 1 operator's internal documents.
-85. Write today. A hack, drain, exit or site-wide withdrawal freeze at a named smaller online casino; police, prosecutors or a regulator acting against a named online operator that takes players in several countries, or its owners; a regulator banning, blocking or fining a tier 1 brand or revoking its licence; a state or government suing a tier 1 brand; a court ruling or law that takes effect and changes whether prediction markets or online casinos may operate somewhere; a tier 1 brand bought, sold, or shown to have a hidden owner; an investigation backed by documents.
-70. Strong lead. A lawsuit filed against a known operator; a fine or licence step against a mid-size brand; a real new step in a big running case; a big deal of a tier 1 brand (a major sponsorship, entering or leaving a country); a large bust of an online gambling network with numbers (50 or more arrests, or $10M or more), named or not; a new regulatory or court move on prediction markets; stolen or parked funds moving on-chain.
-55. Worth a look. Procedural steps in known court fights; bills and policy proposals; mid-size busts of local online gambling sites or rings (10 to 50 arrests), named or not; ordinary business news of known operators (funding, a licence in a new market, a product launch or change); solid data about the market; big land-based news (a casino group bankrupt, a record fine); a major adjacent event such as an exchange hack of $10M or more.
+85. Write today. A hack, drain, exit or site-wide withdrawal freeze at a named smaller online casino, reported by an outlet, a regulator or the casino itself (a site check that only shows a maintenance or "withdrawals paused" banner on a site that is not a watched brand is tier 55); police, prosecutors or a regulator acting against a named online operator that takes players in several countries, or its owners; a regulator banning, blocking or fining a tier 1 brand or revoking its licence; a state or government suing a tier 1 brand; a court ruling or law that takes effect and changes whether prediction markets or online casinos may operate somewhere; a tier 1 brand bought, sold, or shown to have a hidden owner; an investigation backed by documents.
+70. Strong lead. A lawsuit filed against a known operator; a fine or licence step against a mid-size brand; a real new step in a running case that involves a tier 1 brand, a prediction market or an operator with players in several countries (a new step in a local case takes the tier its own size gives it, never more than the first report); a big deal of a tier 1 brand (a major sponsorship, entering or leaving a country); a government, regulator or court acting against a platform, bank or payment firm over illegal gambling (a suit against a social network over betting ads, a payment provider cutting off betting sites); a regulator's order about player funds or unpaid withdrawals; a prediction market or tier 1 brand hiring, paying or dropping a person tied to a government; a disputed market resolution in which the platform, its oracle or a regulator steps in or $1M or more is at stake; a large bust of an online gambling network with numbers (50 or more arrests, or $10M or more), named or not; a new regulatory or court move on prediction markets; stolen or parked funds moving on-chain.
+55. Worth a look. Procedural steps in known court fights; bills and policy proposals; mid-size busts of local online gambling sites or rings (10 to 50 arrests), named or not; ordinary business news of known operators (funding, a licence in a new market, a product launch or change); solid data about the market; a disputed prediction market resolution reported by users or one outlet; a country's blocklist update with a count; big land-based news (a casino group bankrupt, a record fine); a major adjacent event such as an exchange hack of $10M or more.
 40. Background. Small local busts; partnerships and press releases of small brands; opinion and explainers about current stories; small land-based news; minor adjacent crypto news.
-20. Noise that is still about gambling: a single player's complaint, promos, reviews, tips and odds, lottery winners, routine wallet transfers, a site that is briefly down, old news told again.
+20. Noise that is still about gambling: a single player's complaint, promos, reviews, tips and odds, lottery winners, a big win or payout post (40 when it is $5M or more at a tier 1 casino), a market or contract page with no event in it, routine wallet transfers, a site that is briefly down, old news told again.
 nudge: +5 when the item is clearly at the top of its tier (a tier 1 brand, a primary source such as a filing or the operator's own statement, a very large figure); -5 when clearly at the bottom (unconfirmed, tiny, vague); otherwise 0.
 
 Rules that settle common mistakes
@@ -4997,19 +5046,19 @@ Rules that settle common mistakes
 - A local illegal betting site that serves one country (and its admins, promoters and money mules) is not a "named online operator" for tier 85: choose by the size of the bust.
 - What players or forum users say is a claim. Choose the tier by what is shown, and write "users allege" in the line.
 - kind is the sort of text the item is. Choose it honestly: an explainer about a lawsuit is opinion_or_explainer, not a lawsuit.
+- What someone says about a story (a lawyer, a politician, a trade body, an interview) is act statement_or_reaction and tier 40, unless the speaker is the operator, the regulator or the prosecutor in the case and what they say changes it: then choose the act that names the change.
 - A small outlet or another language is never a reason for a lower tier. A local court page or a small local site that is first counts as much as a news wire.
 - If you cannot tell what the main actor is (a casino or an exchange, a brand or an ordinary word), set unsure to true and choose the lower relevance.
-- A name is not a subject. The French supermarket group Casino (Casino Guichard, Groupe Casino, now Plesio), a film or song called Casino, a "stake" in a company and a political "gamble" are relevance 0.
 - Another outlet writing up FairGambling's own reporting (it names FairGambling or the "Curacao Casino Files") is same_report of the known story marked "published by us", or tier 20 when none is listed.
 
 QUESTION 5. THE LINE
-line: one plain English sentence of at most 110 characters: who did what, the number, where. Say what an unfamiliar name is: "Turkish crypto exchange X", "Curacao-licensed casino Y". Translate. Attribute claims: "police say", "per the filing", "users allege". Only facts from the item. No dashes used as pauses, no colon before a reveal, no quote marks, no hype words, no emojis.
+line: one plain English sentence of at most 110 characters: who did what, the number, where. Say what an unfamiliar name is: "Turkish crypto exchange X", "Curacao-licensed casino Y". Translate. Attribute claims: "police say", "per the filing", "users allege". Do not name the outlet (it is shown next to the line) unless the outlet's claim is disputed. Only facts from the item. No dashes used as pauses, no colon before a reveal, no quote marks, no hype words, no emojis.
 why: at most 12 words on why it matters to this reader. Never mention tiers, scores or these instructions.
 
 HOW TO ANSWER
 Call the judge tool once. Put every item in exactly one of the two lists and copy its code exactly into ref.
 quick: items that are same_report (with the story id), off_beat (relevance 0, or relevance 1 and not major: nothing about gambling, betting or prediction markets in it), or noise (tier 20 material). Nothing more is needed for them. quick is only for what the reader would never want listed.
-full: every other item, with all fields. News of any size about a gambling operator, regulator, law, court case or prediction market goes in full, also when it is small (tier 40). If in doubt, full. An item marked (answer in full) always goes in full.
+full: every other item, with all fields. News of any size about a gambling operator, regulator, law, court case or prediction market goes in full, also when it is small (tier 40). In doubt, full when the item names an operator, a regulator, a court or a law, quick otherwise. In full, link may also be same_report (with the story id) when a known story covers the item and you are not sure enough to leave it in quick. An item marked (answer in full) always goes in full.
 
 EXAMPLE (all names invented; Orbit stands for a tier 1 crypto casino)
 TODAY: 2026-12-24
@@ -5070,8 +5119,8 @@ J_FULL = {
     "obj": {"type": "string", "description": "One to four lowercase words: the other party, place or thing."},
     "when": {"type": "string", "description": "Day the event became public, YYYY-MM-DD, if the item shows it. Otherwise empty."},
     "amount": {"type": "string", "description": "Main figure as written, short. Empty if none."},
-    "story": {"type": "string", "description": "For new_step: the id of the known story it continues. For new_event: empty."},
-    "link": {"type": "string", "enum": ["new_event", "new_step"]},
+    "story": {"type": "string", "description": "For new_step and same_report: the id of the known story. For new_event: empty."},
+    "link": {"type": "string", "enum": ["new_event", "new_step", "same_report"]},
     "new_fact": {"type": "string", "description": "For new_step: the new fact in at most 15 words. Otherwise empty."},
     "kind": {"type": "string", "enum": J_KINDS},
     "unsure": {"type": "boolean", "description": "True when you could not tell what the main actor is or whether the claim is real."},
@@ -5125,9 +5174,36 @@ def routine_onchain(cfg, it):
     return k.startswith(("out:", "w:")) and not ("PARKED" in it["text"] or "SUSPECT" in it["text"] or any(m in it["text"] for m in mixers(cfg)))
 
 
-def link_ok(cfg, it, link):
+# Words that prove gambling in any language. Not GAMBLE_WORDS: that list was written to spot a crypto story and counts
+# "licence", "gaming", "streamer", "kick" and every word that starts with "bet" (an exchange that lost its licence
+# passed the test with the proof "licence").
+LINK_WORDS = re.compile(GAMBLE_NOUNS.pattern.replace(r"\bbets\b|", "") + r"|bettor|bookie|wager|poker|slot machine|\bslots\b|jackpot|roulette|"
+                        r"blackjack|baccarat|event contract|igaming|gaming (licen[cs]e|commission|board|authority|regulator|control|operator|law)|"
+                        r"bingo|plinko|match.fixing|crash game|house edge|\brtp\b|sports bets?\b|bet(ting)? (shop|site|app|slip)|online bets?\b", re.I)
+GAMBLING_KINDS = {"crypto_casino", "online_casino_or_sportsbook", "sweepstakes_or_social_casino", "prediction_market", "land_based_casino",
+                  "lottery", "gambling_regulator"}
+# The French supermarket group Casino (Casino Guichard-Perrachon, renamed Plesio; owner Daniel Kretinsky; its chains).
+CASINO_RETAIL_RE = re.compile(r"casino guichard|groupe casino|plesio|g[ée]ant casino|monoprix|franprix|kretinsky|naouri|"
+                              r"\((formerly|ex|anciennement|ex-)\s?casino\)", re.I)
+RETAIL_WORDS_RE = re.compile(r"supermarch|supermarket|hypermarket|hypermarch|grocer|retailer|grande distribution|distribution group", re.I)
+REAL_CASINO_RE = re.compile(r"gambl|betting|\bcasinos\b|casino (resort|hotel|operator|licen|game|floor|group \w+ fined)|slot|poker|roulette|"
+                            r"jeux|regulator", re.I)
+
+
+def casino_the_grocer(text):
+    """True for news about the supermarket group whose name is Casino. The judge has the rule in its prompt and
+    still answered "a major French gambling group" (24 Dec 2026), so code decides."""
+    if CASINO_RETAIL_RE.search(text):
+        return True
+    return bool(RETAIL_WORDS_RE.search(text) and re.search(r"\bCasino\b", text) and not REAL_CASINO_RE.search(text))
+
+
+def link_ok(cfg, it, link, who_kind=None):
     """The link test: the words the AI gives as proof that an item is gambling news must be in the item
-    (or be a watched brand). One wrong answer can then no longer turn an exchange hack into casino news."""
+    (or be a watched brand) AND must say gambling: a gambling word in any language or a watched brand. A proof
+    without one ("Vavada", a name the radar does not know) stands only when the judge also calls the actor a
+    gambling business and nothing in the item says crypto firm. One wrong answer can then no longer turn an
+    exchange hack into casino news."""
     link = str(link or "").strip().lower()
     if len(link) < 3:
         return False
@@ -5138,20 +5214,29 @@ def link_ok(cfg, it, link):
     brand = bool(b) and b.group(0).lower() not in AMBIGUOUS_BRANDS
     if not (in_item or brand):
         return False
-    crypto_only = not GAMBLE_WORDS.search(link) and not brand and re.fullmatch(r"[\s\w]*?(crypto|exchange|wallet|withdrawals?|hack|token)[\s\w]*", link)
-    return not crypto_only
+    if brand or LINK_WORDS.search(link):
+        return True
+    return who_kind in GAMBLING_KINDS and not CRYPTO_FIRM.search(text)
 
 
 def judge_score(cfg, v, it, t):
     """The score from the AI's answers. No single answer can lift an item across a threshold: the tier is
     capped by relevance (which needs proof from the item), by what kind of text it is and by whether it is new."""
     rel = v.get("relevance") if v.get("relevance") in (0, 1, 2, 3) else 1
-    if rel >= 2 and it["check"] not in HARD_CHECKS and not link_ok(cfg, it, v.get("gambling_link")):
+    if rel >= 2 and it["check"] not in HARD_CHECKS and not link_ok(cfg, it, v.get("gambling_link"), v.get("who_kind")):
         rel = 1
+    if it["check"] not in HARD_CHECKS and casino_the_grocer(plain(it["text"])):
+        rel = 0
     tier = v.get("tier") if v.get("tier") in (95, 85, 70, 55, 40, 20) else 20
     score = tier + (v.get("nudge") if v.get("nudge") in (-5, 0, 5) else 0)
-    caps = [{3: 100, 2: 75, 0: 15}.get(rel, 60 if tier >= 55 else 40)]
     kind, act = v.get("kind"), v.get("act")
+    if score < 85 and v.get("link") == "new_event":
+        # small bonuses rank inside a tier and never make a ring. They are added BEFORE the caps: added after,
+        # they carried "unsure" (69, never a lead) to 73 and a local story (75) to 79.
+        score = min(84, score + (2 if is_tier1(v.get("who")) else 0) + (2 if kind == "official_source" else 0))
+    caps = [{3: 100, 2: 75, 0: 15}.get(rel, 60 if tier >= 55 else 40)]
+    if act == "statement_or_reaction":
+        caps.append(65 if is_tier1(v.get("who")) else 55)  # what a lawyer, a politician or a trade body says about a story is not a lead
     if v.get("link") == "same_report":
         caps.append(25)
     if kind in ("opinion_or_explainer", "recap_or_timeline"):
@@ -5176,9 +5261,24 @@ def judge_score(cfg, v, it, t):
         except ValueError:
             pass
     score = min([score] + caps)
-    if score < 85 and v.get("link") == "new_event":  # small bonuses rank inside a tier, they never make a ring
-        score = min(84, score + (2 if is_tier1(v.get("who")) else 0) + (2 if kind == "official_source" else 0))
     return max(0, score), rel
+
+
+META_FACT_RE = re.compile(r"\b(outlets?|media|newspapers?|coverage|[a-z]+-language)\b[^.]{0,40}\b(repeat|confirm|report|say|add|cover|detail|echo|recap|carr)", re.I)
+
+
+def step_key(w):
+    """One spelling per step word: fined and fine, banned and ban, sued and sue."""
+    w = w.lower()
+    if w.endswith("ed"):
+        for base in (w[:-2], w[:-1], w[:-3]):
+            if len(base) >= 3 and hstem(base) in STEP_STEMS:
+                return hstem(base)
+    return hstem(w)
+
+
+def step_keys(text):
+    return {k for k in (step_key(w) for w in re.findall(r"[A-Za-z]{3,}", text or "")) if k in STEP_STEMS}
 
 
 def step_ok(rec, v):
@@ -5187,12 +5287,19 @@ def step_ok(rec, v):
     fact = str(v.get("new_fact") or "").strip()
     if rec is None or len(fact) < 8:
         return False
+    if META_FACT_RE.search(fact):
+        return False  # "another outlet repeats it", "a Russian-language report confirms it": about the coverage, not the event
     known = rec["line"] + " " + rec.get("head", "") + " " + " ".join(x[2] for x in rec.get("steps", []))
     if any(word_sim(fact, x[2]) >= 0.6 for x in rec.get("steps", [])):
         return False
     acts = {rec.get("act")} | {x[1] for x in rec.get("steps", [])}
     soft = ("statement_or_reaction", "other", "data_or_research", "leak_or_expose", "launch_or_product_change", "people_move", "onchain_move")
     new_act = bool(v.get("act")) and v["act"] not in acts and v["act"] not in soft
+    if new_act and not rec.get("act"):
+        # A record made from an older story, from our own article or from known_stories.txt has no act to compare
+        # with, so every act looked new (24 Dec 2026: six of eight accepted steps were another report). The fact
+        # must then carry a step word (arrest, charge, fine, ruling...) that the record's own words do not have.
+        new_act = bool(step_keys(fact) - step_keys(known))
     # a number only counts where the story already had one to compare with (our own headlines mostly have none)
     had = id_numbers(known)
     new_num = bool(had) and bool(id_numbers(fact) - had) and not rec.get("fg")
@@ -5414,9 +5521,11 @@ def judge_apply(cfg, state, it, d, form, shown, recs, finder, t):
         return jstat("line of another item")
     v = {k: d.get(k) for k in ("relevance", "gambling_link", "who", "who_kind", "act", "obj", "when", "amount", "kind", "unsure", "tier", "nudge")}
     sid = str(d.get("story") or "").strip()
-    link = d.get("link") if d.get("link") in ("new_event", "new_step") else "new_event"
+    link = d.get("link") if d.get("link") in ("new_event", "new_step", "same_report") else "new_event"
     rec = recs.get(sid) if sid in shown else None
-    if rec is not None and not hard and not plausible(finder, it, sid, line, step=True):
+    if link == "same_report" and rec is None:
+        link = "new_event"  # a story it was not shown: the second chance below may still find it
+    if rec is not None and not hard and not plausible(finder, it, sid, line, step=link != "same_report"):
         rec, link = None, "new_event"
         jstat("unlikely step")
     if hard:
@@ -5528,17 +5637,20 @@ def send_telegram(http, text, cfg=None, topic=None, silent=False):
         print("TELEGRAM not configured" + ("" if QUIET else "; message below\n" + text + "\n"))
         return
     thread = ((cfg or {}).get("telegram", {}).get("topics") or {}).get(topic) if topic else None
+    all_ok = True
     for c in split_message(text):
         data = {"chat_id": chat, "text": c, "parse_mode": "HTML",
                 "disable_web_page_preview": "true", "disable_notification": "true" if silent else "false"}
         if thread:
             data["message_thread_id"] = str(thread)
         url = f"https://api.telegram.org/bot{tok}/sendMessage"
+        ok = False
         for attempt in range(3):
             try:
                 r = http.post(url, data=data)
                 code = getattr(r, "status_code", 200)
                 if code == 200:
+                    ok = True
                     break
                 ERRORS[f"telegram/{code}"] = ERRORS.get(f"telegram/{code}", 0) + 1
                 if code == 429:
@@ -5558,7 +5670,9 @@ def send_telegram(http, text, cfg=None, topic=None, silent=False):
             except Exception as e:
                 ERRORS[f"telegram/{type(e).__name__}"] = ERRORS.get(f"telegram/{type(e).__name__}", 0) + 1
                 time.sleep(2)
+        all_ok = all_ok and ok
         time.sleep(0.4)
+    return all_ok
 
 
 # ---------------------------------------------------------------- digest (every 4 hours)
@@ -5927,7 +6041,9 @@ STEP_STEMS = {hstem(w) for w in """charge charged charges charging indict indict
 sentence sentenced fine fined fines ban banned bans block blocked blocks seize seized seizure raid raided raids sue sued sues lawsuit shut shuts closes
 closed closure revoke revoked suspend suspended suspension freeze frozen freezes plead pleads pleaded guilty verdict ruling ruled appeal appeals settle
 settled settlement extradite extradited jail jailed prison bankrupt bankruptcy insolvent insolvency liquidation hack hacked drained stolen exits
-resigns resigned fired dismissed acquitted cleared dropped refund refunds repay repaid withdraws withdrawn""".split()}
+resigns resigned fired dismissed acquitted cleared dropped refund refunds repay repaid withdraws withdrawn
+effect force enacted vetoed repealed overturned upheld reversed vacated enjoined injunction denied denies granted grants rejected rejects
+dismiss dismisses approved approves struck liquidated extradition recovered compensated""".split()}
 
 
 OWN_RE = re.compile(r"fair\s?gambling|cura[çc]ao (casino )?(files|filings|leak|papers)|leaked cura[çc]ao|cura[çc]ao[- ]leak", re.I)
@@ -6032,6 +6148,8 @@ def instant_worthy(cfg, s):
         return False  # one wallet's balance falling is routine (hot wallets are swept daily): digest at most
     if k.startswith(("drain:", "adm:", "fan:")):
         return True  # contract drained, admin change, money fanning out
+    if k.startswith("site:") and " is seized:" in txt:
+        return True  # a seizure banner is a measured fact: no verdict of the AI, least of all a quick "noise", takes its ring away
     if s.get("ai_score") is not None and s["ai_score"] < 50 and s["check"] in HARD_CHECKS:
         return False  # a measured fact the AI itself rates as minor (a small site down, a tiny transfer)
     if k.startswith("lic:"):
@@ -6052,6 +6170,8 @@ def instant_worthy(cfg, s):
             if s["check"] in ("news", "outlets") and (s.get("pub_checked") in (None, "skipped") or s.get("analysis")):
                 return False  # never ring before the article's date is confirmed, and never for commentary
             return s.get("ai_keep") == "urgent" and s["ai_score"] >= dcfg.get("instant_min_score", 85)
+        if s.get("ai_failed"):
+            return False  # the AI could not judge it (three failures, or the month's budget is spent): listed, never a ring
         return bool(s.get("urgent")) and topic(s) in ("hack", "police")
     return False
 
@@ -6653,7 +6773,20 @@ def format_digest(cfg, state, http, t):
     in_digest = lambda s: any(x[1] == "digest" for x in (led_get(state, s.get("sid")) or {}).get("told", []))
     fresh = [s for s in uniq if t - parse_iso(s["first"]) <= new_h and not s.get("shown") and rank(s) >= floor
              and not (s.get("fg_dup") and (s.get("ai_score") or 0) < floor)]
-    steps = sorted([s for s in fresh if s.get("step") and rank(s) >= dcfg.get("step_min_score", 55)], key=lambda s: -rank(s))
+    marks = []  # (story, told): written at the very end, when the text exists. Written earlier, a digest that failed
+    #             half-way left its stories marked as shown and the next try had nothing to say.
+    steps, by_step = [], {}
+    for s in sorted([s for s in fresh if s.get("step") and rank(s) >= dcfg.get("step_min_score", 55)], key=lambda s: -rank(s)):
+        sid = s.get("sid")
+        if sid and sid in by_step:  # several new steps in one story: one line (the strongest), the others its sources
+            src = src_of(s["text"])
+            if src and src not in by_step[sid].setdefault("also", []) and src != src_of(by_step[sid]["text"]):
+                by_step[sid]["also"].append(src)
+            marks.append((s, False))
+            continue
+        if sid:
+            by_step[sid] = s
+        steps.append(s)
     new, by_sid = [], {}
     for s in sorted([x for x in fresh if not x.get("step")], key=lambda s: (-rank(s), s["first"])):
         sid = s.get("sid")
@@ -6662,7 +6795,7 @@ def format_digest(cfg, state, http, t):
                 src = src_of(s["text"])
                 if src and src not in by_sid[sid].setdefault("also", []) and src != src_of(by_sid[sid]["text"]):
                     by_sid[sid]["also"].append(src)
-            s["shown"] = iso(t)
+            marks.append((s, False))
             continue
         if sid:
             by_sid[sid] = s
@@ -6681,8 +6814,7 @@ def format_digest(cfg, state, http, t):
         src = src_of(fold_s["text"])
         if src and src not in keep_s.setdefault("also", []) and src != src_of(keep_s["text"]):
             keep_s["also"].append(src)
-        fold_s["shown"] = iso(t)
-        mark_told(state, fold_s, t, "digest")
+        marks.append((fold_s, True))
     recent = [s for s in new if id(s) not in gone]
     n48, n7 = dcfg.get("max_recent", 8), dcfg.get("max_steps", 5)
     # a register that changes many small licences on one day is one or two lines, not a page of them
@@ -6697,12 +6829,10 @@ def format_digest(cfg, state, http, t):
     recent = slim
     week = steps  # the name the footer below still uses: the steps listed under "Developing"
     for s in recent[:n48] + week[:n7]:
-        s["shown"] = iso(t)
-        mark_told(state, s, t, "digest")
+        marks.append((s, True))
     if week[:n7]:
         for s in week[:n7]:
             s["follows"] = True
-    write_back(new + steps)
     summary = edit.get("summary") or (ai_digest_summary(cfg, http, recent, week) if (recent or week) and "summary" not in edit else "")
     if not (recent or week):
         summary = "Quiet window: nothing new cleared the bar."
@@ -6762,6 +6892,9 @@ def format_digest(cfg, state, http, t):
     for ch, g in sorted((state.get("chain_gaps") or {}).items()):
         if parse_iso(g["at"]) > since:
             warn.append(f"Chain watcher ({ch}) had fallen {g['blocks']:,} blocks behind and resumed at the latest blocks; transfers in that gap were not read")
+    if state.get("ai_budget"):
+        warn.append(f"The AI budget for this month is used up: only big names are being read ({state['ai_budget'].get('skipped', 0)} other items were not read). "
+                    "Raise ai.monthly_budget_usd to read everything again")
     if state.get("ai_error"):
         q = len(state.get("ai_queue", []))
         warn.append(f"AI check failing ({state['ai_error']})" + (f", {q} items waiting" if q else ""))
@@ -6774,8 +6907,14 @@ def format_digest(cfg, state, http, t):
         tail += ("\n" if tail else "") + "\n".join(f"⚠️ {esc(w)}" for w in dict.fromkeys(warn))
     if tail:
         blocks.append("━━━━━━━━━━━━━━━━━━\n" + tail)
+    text = "\n\n".join(blocks)
+    for s, told in marks:  # the text exists: only now is anything marked as shown or told
+        s["shown"] = iso(t)
+        if told:
+            mark_told(state, s, t, "digest")
+    write_back(new + steps)
     print(f"digest: {min(len(recent), n48)} new, {min(len(week), n7)} steps, summary {'ok' if summary and not summary.startswith('⚠') else 'missing'}")
-    return "\n\n".join(blocks)
+    return text
 
 
 # ---------------------------------------------------------------- slack
@@ -6918,13 +7057,26 @@ def deliver(cfg, state, http, alerts, t, dry):
                 continue
             if state.get("ai_error") == NO_CREDIT and t - parse_iso(it.setdefault("held", iso(t))) < dt.timedelta(hours=24):
                 hold.append(it)  # the account is out of credit: news waits for it (a day at most) instead of going out unjudged
+            elif it.get("ai_pending", 0) <= 0 and t - parse_iso(it.setdefault("held", iso(t))) < dt.timedelta(hours=dcfg.get("ai_wait_hours", 2)):
+                hold.append(it)  # it only waited for its turn (over the per-run limit, or the cycle ran out of time): not a failed try
             elif it.get("tries", 0) + 1 >= dcfg.get("ai_max_tries", 3):
                 it["ai_failed"] = True  # give up: rule-based result, still filtered
             else:
                 it["tries"] = it.get("tries", 0) + 1
                 hold.append(it)
-    state["ai_queue"] = hold[-1500:]
     ready = [it for it in batch if it not in hold]
+    q_max = dcfg.get("ai_queue_max", 1500)
+    if len(hold) > q_max:
+        # The list is full (a day without credit, a burst after downtime). The least important items leave it, and
+        # they are forgotten as "seen" too, so that they are found again while their feed still lists them. They used
+        # to stay marked as seen: gone for good without a word.
+        hold.sort(key=lambda it: (bool(it.get("big")), bool(it.get("urgent"))))
+        lost, hold = hold[:len(hold) - q_max], hold[len(hold) - q_max:]
+        gone = {it["key"] for it in lost}
+        state["sent"] = [k for k in state["sent"] if k not in gone]
+        state["ai_dropped"] = state.get("ai_dropped", 0) + len(lost)
+        log(f"ai queue full: {len(lost)} items put back to be found again")
+    state["ai_queue"] = hold
     state.pop("inbox", None)  # an old copy of every item, never read again: 3 MB less to save each cycle
     new_stories = add_to_stories(state, ready, t, keep_hours=max(dcfg.get("memory_days", 14), dcfg.get("keep_days", 7)) * 24,
                                  low_cap=(cfg.get("news", {}) or {}).get("low_trust_max_score", 65))
@@ -7018,7 +7170,8 @@ def deliver(cfg, state, http, alerts, t, dry):
                         mark_unsure(s, ucap)  # still no verdict: listed with the warning, never as a top story
         text = stage("digest", format_digest, cfg, state, http, t)
         if text:
-            out.append((text, "digest", dcfg.get("silent", False)))
+            empty = "Nothing new that clears the bar" in text and "DEVELOPING" not in text and "⚠️" not in text
+            out.append((text, "digest", dcfg.get("silent", False) or empty))  # a digest with nothing in it makes no sound
             if slot:  # a manual digest does not use up the scheduled one
                 state["digest_slot"] = slot
                 state["digest_at"] = iso(t)
@@ -7092,12 +7245,19 @@ def deliver(cfg, state, http, alerts, t, dry):
     print(f"ai: {len(batch)} items in, run cost ${cost:.4f}, month ${ai_month_spend(state):.2f}"
           + (f", folded {sum(1 for it in batch if it.get('folded'))}" if any(it.get("folded") for it in batch) else "")
           + ("".join(f", {k} {v}" for k, v in sorted(JUDGE_STATS.items())) if JUDGE_STATS else ""))
-    for text, kind, silent in out:
+    # A message Telegram would not take (it was down, or refused us for a minute) is kept and sent first on the next
+    # cycle. The stories in it are already marked as told, so without this they were never sent at all.
+    waiting = [] if dry else [(m["text"], m["kind"], m["silent"], m.get("tries", 0)) for m in state.pop("outbox", [])]
+    for text, kind, silent, tries in waiting + [(a, b, c, 0) for a, b, c in out]:
         if dry:
             print(text + "\n")
             continue
         topic_name = {"instant": "urgent", "digest": "updates", "lead": "updates", "report": "reports", "notice": "updates"}.get(kind, kind)
-        send_telegram(http, text, cfg, topic_name, silent)
+        ok = send_telegram(http, text, cfg, topic_name, silent)
+        if ok is False and tries < 6 and kind in ("instant", "lead", "digest"):
+            state.setdefault("outbox", []).append({"text": text, "kind": kind, "silent": silent, "tries": tries + 1})
+            state["outbox"] = state["outbox"][-20:]
+            continue
         if kind in ((cfg.get("slack", {}) or {}).get("send") or ["instant", "lead", "digest"]):
             send_slack(http, text, cfg)
     return fresh
