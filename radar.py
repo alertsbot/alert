@@ -4369,7 +4369,7 @@ def ai_review(cfg, http, items, state=None):
         # month's budget so far (a missed story costs more than a few cents)
         d = now()
         days = (dt.date(d.year + (d.month == 12), d.month % 12 + 1, 1) - dt.date(d.year, d.month, 1)).days
-        jm = spend < 0.5 * cap * (d.day / days)
+        jm = spend < 0.8 * cap * (d.day / days)
     minors = [it for it in items if it.get("minor") and it["check"] not in HARD_CHECKS and it["check"] != "wallets"
               and not (SPORT_EXTRA.search(it["text"]) or TIPS_RE.search(it["text"]) or PROMO_RE.search(it["text"]))]
     minors = set(map(id, minors[:acfg.get("minor_per_run", 60)])) if jm else set()
@@ -5087,79 +5087,82 @@ def judge2(cfg, http, batch, state, key, acfg):
     system = JUDGE_SYSTEM.replace("{tier1}", ", ".join(TIER1)).replace("{brands}", ", ".join(
         dict.fromkeys(cfg.get("wallet_brands", []) + (cfg.get("forum", {}) or {}).get("brands", [])))[:3000])
     size = acfg.get("batch_size", 25)
-    by_ref, calls = {}, []
-    for start in range(0, len(batch), size):
-        rows, shown = [], {r["id"] for r in hot}
-        for i, it in enumerate(batch[start:start + size], start + 1):
-            ref = "r" + hashlib.sha1(f"{i}|{it.get('key')}".encode()).hexdigest()[:5]
-            maybe = [] if it["check"] in HARD_CHECKS else [c[0] for c in finder.candidates(id_clean(plain(it["text"])), k=4, floor=0.18)]
-            shown |= set(maybe)
-            by_ref[ref] = (it, set())
-            rows.append((ref, judge_row(i, ref, it, maybe)))
-        for ref, _ in rows:
-            by_ref[ref] = (by_ref[ref][0], shown)
-        known = "\n".join(known_line(recs[s], t) for s in sorted(shown, key=lambda s: recs[s]["first"])) or "(none yet)"
-        calls.append((start, f"TODAY: {t:%Y-%m-%d, %H:%M} UTC\n\nKNOWN STORIES\n{known}\n\nITEMS\n" + "\n".join(r for _, r in rows)))
-    got, failed, deferred, errs = [], [], [], []
+    seen, failed, deferred, errs, answered = set(), [], [], [], [0]
 
-    def one(c):
-        start, user = c
-        if time.time() > DEADLINE[0]:
-            return start, None, "late"
-        err = None
-        for _ in range(2):
-            try:
-                return start, ai_call_tool(http, key, acfg, system, user, JUDGE_TOOL, max_tokens=6000, lists=("quick", "full")), None
-            except Exception as e:
-                err = e
-                time.sleep(2)
-        return start, None, err
+    def ask(items):
+        by_ref, calls = {}, []
+        for start in range(0, len(items), size):
+            rows, shown = [], {r["id"] for r in hot}
+            for i, it in enumerate(items[start:start + size], start + 1):
+                ref = "r" + hashlib.sha1(f"{i}|{it.get('key')}".encode()).hexdigest()[:5]
+                maybe = [] if it["check"] in HARD_CHECKS else [c[0] for c in finder.candidates(id_clean(plain(it["text"])), k=4, floor=0.18)]
+                shown |= set(maybe)
+                by_ref[ref] = (it, set())
+                rows.append((ref, judge_row(i, ref, it, maybe)))
+            for ref, _ in rows:
+                by_ref[ref] = (by_ref[ref][0], shown)
+            known = "\n".join(known_line(recs[x], t) for x in sorted(shown, key=lambda x: recs[x]["first"])) or "(none yet)"
+            calls.append((start, f"TODAY: {t:%Y-%m-%d, %H:%M} UTC\n\nKNOWN STORIES\n{known}\n\nITEMS\n" + "\n".join(r for _, r in rows)))
+        got = []
 
-    def take(res):
-        start, ans, err = res
-        if ans is not None:
-            got.append(ans)
-        elif err == "late":
-            deferred.extend(batch[start:start + size])
-        else:
-            failed.extend(batch[start:start + size])
-            errs.append(err)
-    if calls:
-        take(one(calls[0]))  # the first call alone: it writes the prompt cache the others then read
-        with ThreadPoolExecutor(acfg.get("parallel", 4)) as ex:
-            for res in ex.map(one, calls[1:]):
-                take(res)
+        def one(c):
+            start, user = c
+            if time.time() > DEADLINE[0]:
+                return start, None, "late"
+            err = None
+            for _ in range(2):
+                try:
+                    return start, ai_call_tool(http, key, acfg, system, user, JUDGE_TOOL, max_tokens=6000, lists=("quick", "full")), None
+                except Exception as e:
+                    err = e
+                    time.sleep(2)
+            return start, None, err
+
+        def take(res):
+            start, ans, err = res
+            if ans is not None:
+                got.append(ans)
+            elif err == "late":
+                deferred.extend(items[start:start + size])
+            else:
+                failed.extend(items[start:start + size])
+                errs.append(err)
+        if calls:
+            take(one(calls[0]))  # the first call alone: it writes the prompt cache the others then read
+            with ThreadPoolExecutor(acfg.get("parallel", 4)) as ex:
+                for res in ex.map(one, calls[1:]):
+                    take(res)
+        answered[0] += len(got)
+        for ans in got:
+            for form in ("quick", "full"):
+                for d in ans.get(form) or []:
+                    hit = by_ref.get(str(d.get("ref") or "").strip().strip("<>")) if isinstance(d, dict) else None
+                    if not hit or id(hit[0]) in seen:
+                        jstat("unknown code" if not hit else "answered twice")
+                        continue
+                    it, shown = hit
+                    if judge_apply(cfg, state, it, d, form, shown, recs, finder, t):
+                        seen.add(id(it))
+
+    ask(batch)
+    again = [it for it in batch if it.get("full") and id(it) not in seen and it not in failed and it not in deferred]
+    if again and time.time() < DEADLINE[0] - 20:
+        ask(again)  # items the rails sent back are asked in full at once, not five minutes later
     if errs:
         err = errs[-1]
         code = getattr(getattr(err, "response", None), "status_code", "")
         state["ai_error"] = {401: "API key not accepted", 403: "API key not allowed", 429: "rate limit or no credit left",
                              400: "request refused (check credit)"}.get(code, f"{type(err).__name__} {code}".strip())
-        log(f"ai: batch failed ({type(err).__name__} {code})")
+        log(f"ai/{type(err).__name__}{code}: {len(errs)} of the calls failed ({str(err)[:60] if isinstance(err, ValueError) else ''})")
     for it in deferred:
         it["ai_pending"] = it.get("ai_pending", 0)
     for it in failed:
         it["ai_pending"] = it.get("ai_pending", 0) + 1
-    if not got:
+    if not answered[0]:
         return None
     if not failed:
         state.pop("ai_error", None)
     state["ai_ok"] = state.get("ai_ok", 0) + 1
-    misfit, seen = 0, set()
-    for ans in got:
-        for form in ("quick", "full"):
-            for d in ans.get(form) or []:
-                hit = by_ref.get(str(d.get("ref") or "").strip().strip("<>")) if isinstance(d, dict) else None
-                if not hit or id(hit[0]) in seen:
-                    misfit += 1
-                    jstat("unknown code" if not hit else "answered twice")
-                    continue
-                it, shown = hit
-                if judge_apply(cfg, state, it, d, form, shown, recs, finder, t):
-                    seen.add(id(it))
-                else:
-                    misfit += 1
-    if misfit:
-        log(f"ai: misfit verdicts {misfit}")
     for it in batch:
         if id(it) in seen:
             it.pop("ai_pending", None)

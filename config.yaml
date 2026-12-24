@@ -498,8 +498,9 @@ ai:
   model: claude-haiku-5-5
   max_items: 400    # judged per run, big names first; the rest wait for the next run
   batch_size: 25    # items per AI call (small batches never get cut off)
-  judge_minor: false        # items the keyword filter calls off-beat are counted, not sent to the AI (true = send them too)
-  minor_per_run: 60
+  judge_minor: auto         # items the keyword filter calls off-beat are read by the AI too while the month's spending is on
+                            # course to stay under 80% of the budget (false = never, true = always). It finds what the filter misses.
+  minor_per_run: 25
   monthly_budget_usd: 15    # past this: only big names are judged. Past 1.3x: the AI pauses until next month
   price_in: 0.10            # USD per million tokens, Claude Haiku 5.5 (platform.claude.com/docs pricing)
   price_out: 0.50
