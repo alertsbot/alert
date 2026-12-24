@@ -1852,6 +1852,9 @@ RPC_LOGS = {"arbitrum": "https://arb1.arbitrum.io/rpc"}
 CHAIN_WINDOW = {"eth": 9500, "bsc": 9500, "optimism": 9500}
 
 
+RPC_WAITS = {}  # chain -> times a busy node made a request wait, this run
+
+
 def rpc(http, chain, method, params, logs=False):
     url = RPC_LOGS.get(chain, RPC[chain]) if method == "eth_getLogs" or logs else RPC[chain]
     j = None
@@ -1864,6 +1867,8 @@ def rpc(http, chain, method, params, logs=False):
         if isinstance(j, dict):
             break
         if wait:
+            with LOCK:
+                RPC_WAITS[chain] = RPC_WAITS.get(chain, 0) + 1
             time.sleep(wait)  # asked too fast: a short pause, then the same request again
     if not isinstance(j, dict):
         raise RuntimeError(f"{chain} {method}: rate limited")
@@ -2026,6 +2031,7 @@ def check_chains(cfg, state, http, t, budget=None, base_dir="."):
     chains = [c for c in RPC if c in watched or c in contracts]
     max_run = ccfg.get("max_blocks_per_run", 20000)
     day = f"{t:%Y-%m-%d}"
+    stats = {}
 
     def span(chain, frm, to, step, undo):
         """Everything in blocks frm..to of one chain: (alerts, moves, deposits). Raises when the node fails."""
@@ -2155,6 +2161,8 @@ def check_chains(cfg, state, http, t, budget=None, base_dir="."):
         step = chain_step(state, chain, t)
         flows = state.setdefault("flows", {})
         b, to, failed = cur + 1, head, None
+        t0, first = time.time(), b
+        stats[chain] = lambda: (-(-(st[chain] + 1 - first) // step), time.time() - t0, to - st[chain])
         while b <= to:
             if budget and not budget.ok(8):
                 break  # out of time: the place is kept, the next cycle reads on
@@ -2199,8 +2207,12 @@ def check_chains(cfg, state, http, t, budget=None, base_dir="."):
         return out
 
     with ThreadPoolExecutor(len(chains) or 1) as ex:
-        for got in ex.map(one, chains):
+        for got in ex.map(lambda c: (one(c), stats.__setitem__(c, stats[c]()) if c in stats else None)[0], chains):
             alerts += got
+    if stats:  # chain names, counts and seconds only
+        print("chain watch: " + ", ".join(
+            f"{c} {n} spans {sec:.0f}s" + (f" {left} blocks left" if left > 0 else "") + (f" {RPC_WAITS[c]} waits" if RPC_WAITS.get(c) else "")
+            for c, (n, sec, left) in sorted(stats.items())))
     alerts += fan_in(state, moves, t, cfg)
     alerts += deposit_drops(cfg, state, watched, t)
     return alerts
