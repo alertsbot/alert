@@ -1196,7 +1196,7 @@ LANES = None
 
 
 def gnews(http, query, lang, country, ceid=None, lanes=None):
-    q = urllib.parse.quote(query + " when:2d")
+    q = urllib.parse.quote(query + " when:12h")  # the freshest hits: with two days Google mostly returned what Bing had already found
     ceid = ceid or f"{country}:{lang.split('-')[0]}"
     url = f"https://news.google.com/rss/search?q={q}&hl={lang}&gl={country}&ceid={ceid}"
     if lanes is None:

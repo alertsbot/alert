@@ -734,3 +734,129 @@ http://nypost.com/feed/ cc:Zambia
 http://allafrica.com/tools/headlines/rdf/zimbabwe/headlines.rdf cc:Zimbabwe
 http://thestandard.org.nz/feed/ cc:Zimbabwe
 http://www.herald.co.zw/feed/ cc:Zimbabwe
+
+# ---------- added 24 Dec 2026: 124 feeds in 23 languages, each opened and found carrying recent items that day
+https://www.igamingfuture.com/feed/ igaming cc:GB
+https://g3newswire.com/feed/ igaming cc:GB
+https://www.ingame.com/feed/ igaming cc:US
+https://news.worldcasinodirectory.com/feed igaming cc:US
+https://www.casinoguardian.co.uk/feed/ igaming cc:GB
+https://canadiangamingbusiness.com/feed/ igaming cc:CA
+https://www.playcanada.com/feed/ igaming cc:CA
+https://www.gambling911.com/rss.xml igaming cc:US
+https://www.sportsbettingdime.com/feed/ igaming cc:US
+https://thenevadaindependent.com/feed cc:US
+https://straighttothepoint.substack.com/feed igaming cc:US
+https://news.polymarket.com/feed igaming cc:US
+https://frontofficesports.com/feed/ cc:US
+https://awfulannouncing.com/feed cc:US
+https://www.esportsinsider.com/feed igaming cc:GB
+https://www.hltv.org/rss/news cc:DK
+https://www.dexerto.com/feed/ cc:GB
+https://www.tubefilter.com/feed/ cc:US
+https://macaudailytimes.com.mo/feed cc:MO
+https://macaonews.org/feed/ cc:MO
+https://igamingafrika.com/feed/ igaming cc:KE
+https://nairametrics.com/feed/ cc:NG
+https://techpoint.africa/feed/ cc:NG
+https://g2g.news/feed/ igaming cc:IN
+https://inc42.com/feed/ cc:IN
+https://www.barandbench.com/feed cc:IN
+https://www.livelaw.in/category/top-stories/google_feeds.xml cc:IN
+https://thethaiger.com/feed cc:TH
+https://thepattayanews.com/feed/ cc:TH
+https://www.khaosodenglish.com/feed/ cc:TH
+https://www.prnewswire.com/rss/consumer-products-retail-latest-news/casinos-gaming-latest-news-list.rss cc:US
+https://www.globenewswire.com/RssFeed/industry/5753-Gambling/feedTitle/GlobeNewswire%20-%20Industry%20News%20on%20Gambling igaming cc:US
+https://news.bitcoin.com/feed/ crypto cc:US
+https://www.financemagnates.com/feed/ crypto cc:CY
+https://blockonomi.com/feed/ crypto cc:US
+https://finbold.com/feed/ crypto cc:US
+https://dailycoin.com/feed/ crypto cc:US
+https://wublock.substack.com/feed crypto cc:CN
+https://securityaffairs.com/feed security cc:IT
+https://cybernews.com/feed/ security cc:LT
+https://www.404media.co/rss/ security cc:US
+https://www.helpnetsecurity.com/feed/ security cc:HR
+https://thecyberexpress.com/feed/ security cc:IN
+https://www.ransomware.live/rss.xml security cc:FR
+https://zonadeazar.com/feed/ igaming cc:AR
+https://sectordeljuego.com/rss igaming cc:ES
+https://sbcnoticias.com/br/feed/ igaming cc:BR
+https://www.jota.info/feed cc:BR
+https://www.conjur.com.br/rss.xml cc:BR
+https://www.mktesportivo.com/feed/ cc:BR
+https://maquinadoesporte.com.br/feed/ cc:BR
+https://www.criptofacil.com/feed/ crypto cc:BR
+https://www.isa-guide.de/feed/ igaming cc:DE
+https://gamesundbusiness.de/feed/ igaming cc:DE
+https://www.gameswirtschaft.de/feed/ cc:DE
+https://www.lto.de/rss/feed.xml cc:DE
+https://rss.golem.de/rss.php?feed=RSS2.0 security cc:DE
+https://www.sportbuzzbusiness.fr/feed cc:FR
+https://siecledigital.fr/feed/ cc:FR
+https://www.cointribune.com/feed/ crypto cc:FR
+https://www.zataz.com/feed/ security cc:FR
+https://www.echoroukonline.com/feed cc:DZ
+https://www.pressgiochi.it/feed igaming cc:IT
+https://www.calcioefinanza.it/feed/ cc:IT
+https://www.casinonieuws.nl/feed/ igaming cc:NL
+https://www.security.nl/rss/headlines.xml security cc:NL
+https://www.crypto-insiders.nl/feed/ crypto cc:NL
+https://www.breakit.se/feed/artiklar cc:SE
+https://www.dagensjuridik.se/feed/ cc:SE
+https://www.version2.dk/rss security cc:DK
+https://kampanje.com/rss/ cc:NO
+https://rett24.no/rss cc:NO
+https://sekurak.pl/feed/ security cc:PL
+https://zaufanatrzeciastrona.pl/feed/ security cc:PL
+https://bitcoin.pl/feed crypto cc:PL
+https://sbceurasia.com/feed/ igaming cc:GB
+https://kod.ru/rss/ cc:RU
+https://xakep.ru/feed/ security cc:RU
+https://www.securitylab.ru/_services/export/rss/ security cc:RU
+https://www.vedomosti.ru/rss/news cc:RU
+https://zona.media/rss cc:RU
+https://dev.ua/rss cc:UA
+https://news.liga.net/ua/all/rss.xml cc:UA
+https://ain.ua/feed/ cc:UA
+https://webrazzi.com/feed/ cc:TR
+https://www.ensonhaber.com/rss/ensonhaber.xml cc:TR
+https://www.trthaber.com/sondakika.rss cc:TR
+https://www.cnnturk.com/feed/rss/all/news cc:TR
+https://www.birgun.net/rss/home cc:TR
+https://www.diken.com.tr/feed/ cc:TR
+https://uzmancoin.com/feed/ crypto cc:TR
+https://www.bitcoinsistemi.com/feed/ crypto cc:TR
+https://casino-ir-japan.com/?feed=rss2 igaming cc:JP
+https://web-greenbelt.jp/feed/ igaming cc:JP
+https://rss.itmedia.co.jp/rss/2.0/news_bursts.xml cc:JP
+https://www.neweconomy.jp/feed crypto cc:JP
+https://www.security-next.com/feed security cc:JP
+https://scan.netsecurity.ne.jp/rss/index.rdf security cc:JP
+https://www.hankyung.com/feed/all-news cc:KR
+https://news.sbs.co.kr/news/SectionRssFeed.do?sectionId=03 cc:KR
+https://www.khan.co.kr/rss/rssdata/total_news.xml cc:KR
+https://www.newsis.com/RSS/society.xml cc:KR
+https://www.chaincatcher.com/rss/clist crypto cc:CN
+https://rss.odaily.news/rss/newsflash crypto cc:CN
+https://abmedia.io/feed crypto cc:TW
+https://www.blocktempo.com/feed/ crypto cc:TW
+https://zombit.info/feed/ crypto cc:TW
+https://www.chinanews.com.cn/rss/scroll-news.xml cc:CN
+https://thestandard.co/feed/ cc:TH
+https://vietnamnet.vn/rss/phap-luat.rss cc:VN
+https://vtcnews.vn/rss/phap-luat.rss cc:VN
+https://vov.vn/rss/phap-luat.rss cc:VN
+https://www.vietnamplus.vn/rss/phapluat.rss cc:VN
+https://coin68.com/rss/trang-chu.rss crypto cc:VN
+https://www.cnbcindonesia.com/news/rss cc:ID
+https://www.jpnn.com/index.php?mib=rss cc:ID
+https://tv9telugu.com/feed cc:IN
+https://tamil.oneindia.com/rss/tamil-news-fb.xml cc:IN
+https://www.skynewsarabia.com/rss cc:AE
+https://aawsat.com/feed cc:SA
+https://www.alquds.co.uk/feed/ cc:GB
+https://www.elkhabar.com/feed/ cc:DZ
+https://www.ennaharonline.com/feed/ cc:DZ
+https://www.okaz.com.sa/rssFeed/0 cc:SA

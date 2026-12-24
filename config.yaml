@@ -193,6 +193,8 @@ news:
     bing_gap_s: 0.25
     bing_threads: 8          # Bing answers a real search in 2 to 3 seconds; eight at a time bring the whole batch in within the cycle
     gdelt: true             # one group of big names per cycle; rests 30 minutes after a refusal
+    gdelt_list: true        # GDELT's list of every article it saw in the last 15 minutes, matched here against brands and gambling words in 40 languages
+    gdelt_list_max: 80
     gdelt_per_query: 10
     gdelt_minutes: 120
   # MORE LOCAL SEARCHES per edition (key: lang/country), on top of each edition's own queries. Not only crypto:
