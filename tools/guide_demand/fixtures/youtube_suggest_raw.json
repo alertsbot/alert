@@ -1,0 +1,19 @@
+{
+ "url": "https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q=is+stake+legal+in",
+ "fetched": "2026-12-24",
+ "note": "Raw body, verbatim. YouTube suggest (ds=yt) on the same Google host.",
+ "body": [
+  "is stake legal in",
+  [
+   "is stake legal in dubai"
+  ],
+  [],
+  {
+   "google:suggestsubtypes": [
+    [
+     512
+    ]
+   ]
+  }
+ ]
+}

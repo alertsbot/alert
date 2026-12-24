@@ -1,0 +1,714 @@
+{
+ "_about": "Real suggestion lists read on 2026-12-24 through a web fetch tool (US English). Public data. Each list is element [1] of the engine's response. 'how do prediction markets' is the fetch service's stored copy from 2026-12-18. Empty lists are real empty answers. Queries not listed here were not fetched.",
+ "fetched": "2026-12-24",
+ "endpoints": {
+  "google": "https://suggestqueries.google.com/complete/search?client=firefox&hl=en&gl=us&ie=utf-8&oe=utf-8&q=<query>",
+  "youtube": "https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&hl=en&gl=us&ie=utf-8&oe=utf-8&q=<query>",
+  "yahoo": "https://ff.search.yahoo.com/gossip?output=fxjson&command=<query>"
+ },
+ "engines": {
+  "google": {
+   "is stake legal in": [
+    "is stake legal in california",
+    "is stake legal in texas",
+    "is stake legal in the us",
+    "is stake legal in florida",
+    "is stake legal in ny",
+    "is stake legal in illinois",
+    "is stake legal in arizona",
+    "is stake legal in michigan",
+    "is stake legal in nc",
+    "is stake legal in pa"
+   ],
+   "crypto casino kyc": [
+    "kyc crypto casino",
+    "crypto casino kyc bonus",
+    "crypto casino no kyc no deposit bonus",
+    "crypto casino no kyc instant withdrawal usa",
+    "no kyc crypto casino bonus",
+    "crypto casino no kyc withdrawal",
+    "crypto casino no kyc free spins",
+    "crypto casino no kyc vpn friendly"
+   ],
+   "how to withdraw from stake": [
+    "how to withdraw from stake",
+    "how to withdraw from stake.us",
+    "how to withdraw from stake to coinbase",
+    "how to withdraw from stake to bank account",
+    "how to withdraw from stake us to bank account",
+    "how to withdraw from stake to binance",
+    "how to withdraw from stake account",
+    "how to withdraw from stake to gcash",
+    "how to withdraw from stake india",
+    "how to withdraw from stake in nigeria"
+   ],
+   "sweepstakes casino legal": [
+    "sweepstakes casino legal states",
+    "sweepstakes casino legal in california",
+    "sweepstakes casino legal",
+    "sweepstakes casino legal in ny",
+    "sweepstakes casino legal news",
+    "sweepstakes casino legal in indiana",
+    "sweepstakes casino legal in texas",
+    "sweepstakes casino legal in nevada",
+    "sweepstakes casino legal in louisiana",
+    "sweepstakes casino legal in tennessee"
+   ],
+   "is polymarket legal in": [
+    "is polymarket legal in the us",
+    "is polymarket legal in washington state",
+    "is polymarket legal in michigan",
+    "is polymarket legal in texas",
+    "is polymarket legal in california",
+    "is polymarket legal in new york",
+    "is polymarket legal in florida",
+    "is polymarket legal in utah",
+    "is polymarket legal in nevada",
+    "is polymarket legal in ohio"
+   ],
+   "is kalshi legal in": [
+    "is kalshi legal in california",
+    "is kalshi legal in texas",
+    "is kalshi legal in florida",
+    "is kalshi legal in washington state",
+    "is kalshi legal in michigan",
+    "is kalshi legal in new york",
+    "is kalshi legal in nevada",
+    "is kalshi legal in georgia",
+    "is kalshi legal in utah",
+    "is kalshi legal in hawaii"
+   ],
+   "roobet vpn": [
+    "roobet vpn",
+    "roobet vpn reddit",
+    "roobet vpn location",
+    "roobet vpn free",
+    "roobet vpn friendly",
+    "roobet vpn country",
+    "roobet vpn not working",
+    "roobet vpn allowed",
+    "best roobet vpn",
+    "roobet casino vpn"
+   ],
+   "is roobet legal in": [
+    "is roobet legal in us",
+    "is roobet legal in california",
+    "is roobet legal in texas",
+    "is roobet legal in florida",
+    "is roobet legal in ny",
+    "is roobet legal in canada",
+    "is roobet legal in nj",
+    "is roobet legal in arizona",
+    "is roobet legal in michigan",
+    "is roobet legal in ohio"
+   ],
+   "crypto casino taxes": [
+    "crypto casino taxes",
+    "crypto casino taxes reddit",
+    "crypto gambling taxes",
+    "crypto gambling taxes reddit",
+    "crypto gambling taxes canada",
+    "how does crypto affect taxes"
+   ],
+   "is rainbet legit": [
+    "is rainbet legit",
+    "is rainbet legit or not",
+    "is rainbet legit in usa",
+    "is rainbet legit uk",
+    "is rainbet legit in canada",
+    "is rainbet legal in australia",
+    "is rainbet legit in california",
+    "is rainbet legit in india",
+    "is rainbet legit in texas",
+    "is rainbet legit site"
+   ],
+   "polymarket taxes": [
+    "polymarket taxes",
+    "polymarket taxes usa",
+    "polymarket taxes canada",
+    "polymarket taxes uk",
+    "polymarket taxes europe",
+    "polymarket taxes canada reddit",
+    "polymarket taxes germany",
+    "polymarket taxes explained",
+    "polymarket taxes eu",
+    "polymarket taxes california"
+   ],
+   "kalshi vs polymarket": [
+    "kalshi vs polymarket",
+    "kalshi vs polymarket reddit",
+    "kalshi vs polymarket volume",
+    "kalshi vs polymarket which is better",
+    "kalshi vs polymarket for sports betting",
+    "kalshi vs polymarket fees",
+    "kalshi vs polymarket market share",
+    "kalshi vs polymarket vs draftkings",
+    "kalshi vs polymarket valuation",
+    "kalshi vs polymarket vs novig"
+   ],
+   "provably fair": [
+    "provably fair",
+    "provably fair calculator",
+    "provably fair meaning",
+    "provably fair algorithm",
+    "provably fair checker",
+    "provably fair technology",
+    "provably fair aviator calculator app",
+    "provably fair generator",
+    "provably fair settings",
+    "provably fair aviator"
+   ],
+   "stake taxes": [
+    "stake taxes",
+    "stake taxes reddit",
+    "taxes stake us",
+    "taxes stake us reddit",
+    "stake us taxes calculator",
+    "stake casino taxes",
+    "stake gambling taxes",
+    "stake us taxes explained",
+    "stake crypto taxes",
+    "stake winnings taxes"
+   ],
+   "is stake legit": [
+    "is stake legit",
+    "is stake legit reddit",
+    "is stake legit or scam",
+    "is stake legit gambling",
+    "is stake legit in canada",
+    "is stake legit in nigeria",
+    "is stake legit in australia",
+    "is stake legal in india",
+    "is stake legit in uae",
+    "is stake legit and safe"
+   ],
+   "why is stake": [
+    "why is stake banned in us",
+    "why is stakeholders offensive",
+    "why is stake banned in california",
+    "why is stake being banned in oklahoma",
+    "why is stake.us closing",
+    "why is stake being banned in arkansas",
+    "why is stake not working today",
+    "why is stake.us discontinuing",
+    "why is stake not working",
+    "why is stake banned in indiana"
+   ],
+   "how does polymarket": [
+    "how does polymarket work",
+    "how does polymarket make money",
+    "how does polymarket betting work",
+    "how does polymarket know my ssn",
+    "how does polymarket work for sports betting",
+    "how does polymarket pay out",
+    "how does polymarket bonus work",
+    "how does polymarket refer a friend work",
+    "how does polymarket withdrawal work",
+    "how does polymarket cash out work"
+   ],
+   "stake refund": [
+    "stake refund",
+    "stake refund reddit",
+    "stake refund policy",
+    "stake refunded meaning",
+    "stake refund time",
+    "stake refund request",
+    "stake refund parlay",
+    "refund stake bonus",
+    "stake us refund",
+    "mwos stake refund"
+   ],
+   "polymarket fees": [
+    "polymarket fees",
+    "polymarket fees vs kalshi",
+    "polymarket fees explained",
+    "polymarket fees reddit",
+    "polymarket fees on winnings",
+    "polymarket fees calculator",
+    "polymarket fees us",
+    "polymarket fees on sports",
+    "polymarket fees perps",
+    "polymarket fees crypto"
+   ],
+   "is roobet legit": [],
+   "rainbet withdrawal": [
+    "rainbet withdrawal requirements",
+    "rainbet withdrawal",
+    "rainbet withdrawal time",
+    "rainbet withdrawal pending",
+    "rainbet withdrawal limit",
+    "rainbet withdrawal reddit",
+    "rainbet withdrawal fee",
+    "rainbet withdrawal time reddit",
+    "rainbet withdrawal pending reddit",
+    "rainbet withdrawal rules"
+   ],
+   "kalshi taxes": [
+    "kalshi taxes",
+    "kalshi taxes california",
+    "kalshi taxes losses",
+    "kalshi taxes how much",
+    "kalshi taxes percentage",
+    "kalshi taxes texas",
+    "kalshi taxes california reddit",
+    "kalshi texas governor",
+    "kalshi taxes explained",
+    "information about taxes"
+   ],
+   "polymarket vpn": [
+    "polymarket vpn reddit",
+    "polymarket vpn ban",
+    "polymarket vpn not working",
+    "polymarket vpn canada",
+    "polymarket vpn which country",
+    "polymarket vpn ban reddit",
+    "polymarket us vpn",
+    "vpn for polymarket",
+    "polymarket vpn location",
+    "polymarket vpn restrictions"
+   ],
+   "how does kalshi": [
+    "how does kalshi work",
+    "how does kalshi make money",
+    "how does kalshi work for sports betting",
+    "how does kalshi payout work",
+    "how does kalshi betting work",
+    "how does kalshi combo work",
+    "how does kalshi taxes work",
+    "how does kalshi work when you win",
+    "how does kalshi pay out",
+    "how does kalshi determine odds"
+   ],
+   "crypto casino scam": [
+    "crypto casino scams",
+    "mrbeast crypto casino scam reddit",
+    "1win crypto casino scam",
+    "online crypto casino scam",
+    "crypto casino fraud"
+   ],
+   "online casino chargeback": [
+    "online casino chargebacks jail reddit",
+    "online casino chargeback",
+    "online casino chargeback reddit",
+    "online casino chargeback australia",
+    "online casino chargebacks jail",
+    "online gambling chargeback reddit",
+    "online gambling chargeback",
+    "online casino dispute",
+    "online casino dispute resolution",
+    "chargeback online casino erfahrungen"
+   ],
+   "stake predictor": [
+    "stake predictor apk",
+    "stake predictor extension",
+    "stake predictor discord",
+    "stake predictor reddit",
+    "stake predictor crash",
+    "stake predictor mines bot",
+    "stake predictor vercel app",
+    "stake predictor tool"
+   ],
+   "is polymarket legit": [
+    "is polymarket legit",
+    "is polymarket legit for sports betting",
+    "is polymarket legit uk",
+    "is polymarket legit in india",
+    "is polymarket legit in canada",
+    "is polymarket legit in australia",
+    "is polymarket legit or not",
+    "is polymarket legit and legal",
+    "is polymarket legit in california",
+    "is polymarket legit app"
+   ],
+   "kalshi fees": [
+    "kalshi fees",
+    "kalshi fees explained",
+    "kalshi fees per contract",
+    "kalshi fees reddit",
+    "kalshi fees per trade",
+    "kalshi fees to deposit",
+    "kalshi fees vs polymarket",
+    "kalshi fees on limit orders",
+    "kalshi fees calculator",
+    "kalshi fees on combos"
+   ],
+   "crypto casino withdrawal": [
+    "blockchain casino withdrawal",
+    "bitcoin casino withdrawal",
+    "crypto gambling withdrawal",
+    "crypto casino instant withdrawal usa",
+    "crypto casino instant withdrawal no deposit bonus",
+    "crypto casino instant withdrawal no kyc",
+    "1win crypto casino withdrawal",
+    "crypto casino easy withdrawal",
+    "crypto casino instant withdrawal reddit",
+    "online casino crypto withdrawal"
+   ],
+   "are sweepstakes casinos": [
+    "are sweepstakes casinos legal",
+    "are sweepstakes casinos legal in texas",
+    "are sweepstakes casinos legal in illinois",
+    "are sweepstakes casinos legal in georgia",
+    "are sweepstakes casinos legal in pennsylvania",
+    "are sweepstakes casinos legal in north carolina",
+    "are sweepstakes casinos legal in california",
+    "are sweepstakes casinos legal in oklahoma",
+    "are sweepstakes casinos legal in arkansas",
+    "are sweepstakes casinos legal in florida"
+   ],
+   "prediction market insider trading": [
+    "prediction market insider trading",
+    "prediction market insider trading cases",
+    "prediction market insider trading examples",
+    "prediction market insider trading reddit",
+    "prediction market insider trading laws",
+    "prediction market insider trading venezuela",
+    "prediction market insider trading tracker",
+    "prediction market insider trading prosecution",
+    "prediction markets insider trading policy",
+    "is prediction market insider trading illegal"
+   ],
+   "stake vpn": [
+    "stake vpn",
+    "stake vpn reddit",
+    "stake vpn location",
+    "stake vpn free",
+    "stake vpn apk",
+    "stake vpn country",
+    "stake vpn friendly",
+    "stake vpn not working",
+    "stake vpn uk",
+    "stake vpn ban"
+   ],
+   "crypto casino vpn": [
+    "crypto casino vpn friendly",
+    "crypto casino vpn",
+    "crypto casino vpn reddit",
+    "best crypto casino vpn friendly",
+    "best crypto casino vpn",
+    "crypto casino no vpn",
+    "no kyc crypto casino vpn friendly"
+   ],
+   "online casino self exclusion": [
+    "online casino self exclusion",
+    "online gambling self exclusion canada",
+    "online gambling self exclusion nj",
+    "online gambling self exclusion uk",
+    "online gambling self exclusion south africa",
+    "pa online casino self exclusion",
+    "nj online casino self exclusion",
+    "michigan online casino self exclusion",
+    "pa online gambling self exclusion",
+    "michigan online gambling self exclusion"
+   ],
+   "curacao gambling license": [
+    "curacao gambling license cost",
+    "curacao gambling license uk",
+    "curacao gambling license register",
+    "check curacao gambling license",
+    "curacao gambling license list",
+    "curacao gambling license reddit",
+    "curacao gambling license registry",
+    "curacao gambling license complaint",
+    "curacao gambling license requirements"
+   ],
+   "how to verify provably fair": [
+    "how to verify provably fair"
+   ],
+   "how do prediction markets": [
+    "how do prediction markets work",
+    "how do prediction markets make money",
+    "how do prediction markets work on robinhood",
+    "how do prediction markets payout",
+    "how do prediction markets differ from sports betting",
+    "how do prediction markets set odds",
+    "how do prediction markets work with taxes",
+    "how do prediction markets make their money",
+    "how do prediction markets determine odds",
+    "how do prediction markets like kalshi work"
+   ],
+   "gambling losses refund": [
+    "gambling losses refund",
+    "can i get my gambling losses back",
+    "can you claim gambling losses"
+   ],
+   "is stake.us legal in": [
+    "is stake.us legal in texas",
+    "is stake.us legal in california",
+    "is stake.us legal in florida",
+    "is stake.us legal in ohio",
+    "is stake.us legal in arizona",
+    "is stake.us legal in illinois",
+    "is stake.us legal in pa",
+    "is stake.us legal in new york",
+    "is stake.us legal in georgia",
+    "is stake.us legal in missouri"
+   ],
+   "why is polymarket": [
+    "why is polymarket legal",
+    "why is polymarket down",
+    "why is polymarket declining my deposit",
+    "why is polymarket declining my card",
+    "why is polymarket not letting me deposit",
+    "why is polymarket not working",
+    "why is polymarket asking for my ssn",
+    "why is polymarket not gambling",
+    "why is polymarket banned in michigan",
+    "why is polymarket banned in nevada"
+   ],
+   "roobet withdrawal": [
+    "roobet withdrawal problem",
+    "roobet withdrawal time",
+    "roobet withdrawal",
+    "roobet withdrawal verification",
+    "roobet withdrawal limit",
+    "roobet withdrawal declined",
+    "roobet withdrawal fee",
+    "roobet withdrawal proof",
+    "roobet withdrawal not received",
+    "roobet withdrawal rewards"
+   ],
+   "stake banned": [
+    "stake banned in us",
+    "stake banned",
+    "stake banned in texas",
+    "stake banned in utah",
+    "stake banned countries",
+    "stake banned me",
+    "stake banned in arkansas",
+    "stake banned in california",
+    "stake banned in illinois",
+    "stake banned states"
+   ],
+   "stake kyc": [
+    "stake kyc restricted",
+    "stake kyc",
+    "stake kyc reddit",
+    "stake kyc verification",
+    "stake kyc level 2",
+    "stake kyc levels",
+    "stake kyc account",
+    "stake kyc level 3",
+    "stake kyc level 4",
+    "stake kyc requirements"
+   ],
+   "prediction markets legal": [
+    "prediction markets legal in california",
+    "prediction markets legality",
+    "prediction markets legal in ny",
+    "prediction markets legal in michigan",
+    "prediction markets legal in us",
+    "prediction markets legal in texas",
+    "prediction markets legal in florida",
+    "prediction markets legal in washington state",
+    "prediction markets legal in canada",
+    "prediction markets legal in india"
+   ],
+   "why is kalshi": [
+    "why is kalshi legal",
+    "why is kalshi being sued",
+    "why is kalshi bad",
+    "why is kalshi not gambling",
+    "why is kalshi not letting me deposit",
+    "why is kalshi legal in california",
+    "why is kalshi not working",
+    "why is kalshi not considered gambling",
+    "why is kalshi not letting me withdraw",
+    "why is kalshi everywhere"
+   ],
+   "how does stake": [
+    "how does stake work",
+    "how does stake us work",
+    "how does stake cash work",
+    "how does stake currency work",
+    "how does stake payout work",
+    "how does stake casino work",
+    "how does stakeout work pokemon",
+    "how does stake app work",
+    "how does stake money work",
+    "how does stake make money"
+   ],
+   "rollbit withdrawal": [
+    "rollbit withdrawal time",
+    "rollbit withdrawal pending",
+    "rollbit withdrawal",
+    "rollbit withdrawal limit",
+    "rollbit withdrawal contact support",
+    "rollbit casino withdrawal",
+    "rollbit uk withdrawal",
+    "what is a rollover withdrawal",
+    "what is rebound withdrawal",
+    "difference between withdrawal and withdrawn"
+   ],
+   "is gamdom legit": [],
+   "sweepstakes casino banned": [
+    "sweepstakes casino banned states",
+    "sweepstakes casino banned",
+    "sweepstakes casino ban california",
+    "sweepstakes casino ban indiana",
+    "sweepstakes casino ban texas",
+    "sweepstakes casino ban florida",
+    "are sweepstakes casinos banned in new york",
+    "why do casinos ban winners",
+    "casino ban list",
+    "who is banned from casinos"
+   ],
+   "stake withdrawal": [
+    "stake withdrawal rules",
+    "stake withdrawal",
+    "stake withdrawal time",
+    "stake withdrawal to cash app",
+    "stake withdrawal minimum",
+    "stake withdrawal limit",
+    "stake withdrawal crypto",
+    "stake withdrawal reddit",
+    "stake withdrawal methods",
+    "stake withdrawal issues"
+   ],
+   "no kyc casino": [
+    "no kyc casino real money",
+    "no kyc casinos usa",
+    "no kyc casinos with no deposit bonus",
+    "no kyc casino reddit",
+    "no kyc casino instant withdrawal",
+    "no kyc casino canada",
+    "no kyc casino crypto",
+    "no kyc casino nz"
+   ],
+   "is stake legal in c": [
+    "is stake legal in california",
+    "is stake legal in colorado",
+    "is stake legal in ct",
+    "is stake legal in canada",
+    "is stake legal in california reddit",
+    "is stake legal in chicago",
+    "is stake legal in canada reddit",
+    "is stake legal in canada ontario",
+    "is stake legal in cyprus",
+    "is stake legal in cali"
+   ],
+   "polymarket withdrawal": [
+    "polymarket withdrawal time",
+    "polymarket withdrawal",
+    "polymarket withdrawal reddit",
+    "polymarket withdrawal time reddit",
+    "polymarket withdrawal declined",
+    "polymarket withdrawal methods",
+    "polymarket withdrawal to bank account",
+    "polymarket withdrawal issues",
+    "polymarket withdrawal error",
+    "polymarket withdrawal fees"
+   ],
+   "casino house edge": [
+    "casino house edge chart",
+    "casino house edge",
+    "casino house edge per game",
+    "casino house edge explained",
+    "casino house edge meaning",
+    "casino house edge by game",
+    "casino house edge blackjack",
+    "casino house edge calculator",
+    "casino house edge percentage",
+    "casino house edge roulette"
+   ]
+  },
+  "youtube": {
+   "is stake legal in": [
+    "is stake legal in dubai"
+   ],
+   "stake vpn": [
+    "stake vpn india",
+    "stake mit vpn"
+   ],
+   "kalshi vs polymarket": [
+    "kalshi vs polymarket",
+    "kalshi and polymarket",
+    "kalshi and polymarket arbitrage",
+    "kalshi and polymarket strategy",
+    "kalshi trading",
+    "kalshi api"
+   ],
+   "polymarket taxes": [
+    "polymarket taxes",
+    "polymarket deposit",
+    "polymarket explained",
+    "polymarket tutorial"
+   ],
+   "provably fair": [
+    "provably fair mines"
+   ]
+  },
+  "yahoo": {
+   "crypto casino kyc": [
+    "crypto casino no kyc",
+    "crypto casino without kyc"
+   ],
+   "polymarket taxes": [
+    "polymarket taxes on social security",
+    "polymarket taxes for free",
+    "polymarket taxes calculator",
+    "polymarket taxes near",
+    "polymarket taxes due",
+    "polymarket taxes in california",
+    "polymarket taxes definition",
+    "polymarket taxes on overtime",
+    "polymarket taxes on inherited",
+    "polymarket taxes on tips"
+   ],
+   "provably fair": [
+    "provably fair predictor",
+    "provably fair calculator",
+    "provably fair meaning",
+    "provably fair aviator",
+    "provably fair hack",
+    "provably fair algorithm formula examples",
+    "provably fair technology",
+    "provably fair system",
+    "provably fair definition",
+    "provably fair bitcoin casino"
+   ],
+   "is stake legal in": [
+    "is stake legal in california",
+    "what states is stake legal in",
+    "is stake legal in any country",
+    "is stake legal in india today",
+    "is stake legal in new zealand",
+    "is stake legal in texas",
+    "is stake legal in minnesota",
+    "is stake legal in illinois",
+    "is stake legal in kentucky",
+    "is stake legal in michigan"
+   ],
+   "kalshi vs polymarket": [
+    "kalshi vs polymarket reddit",
+    "kalshi vs polymarket original platform",
+    "kalshi vs polymarket fees"
+   ],
+   "stake vpn": [
+    "stake vpn free",
+    "stake vpn reddit",
+    "stake vpn locations",
+    "free stake vpn"
+   ],
+   "is polymarket legal in": [
+    "is polymarket legal in california",
+    "is polymarket legal in usa",
+    "is polymarket legal in california today",
+    "is polymarket legal in washington state",
+    "is polymarket legal in louisiana",
+    "is polymarket legal in illinois",
+    "is polymarket legal in maryland",
+    "is polymarket legal in michigan",
+    "is polymarket legal in missouri",
+    "is polymarket legal in new york"
+   ],
+   "how to withdraw from stake": [
+    "how to withdraw from stake casino",
+    "how to withdraw money from stake",
+    "how to withdraw from stake us",
+    "how to withdrawal from stake",
+    "how to withdraw your money from stake"
+   ]
+  }
+ }
+}

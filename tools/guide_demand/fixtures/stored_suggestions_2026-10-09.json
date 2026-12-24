@@ -1,0 +1,68 @@
+{
+ "_about": "The fetch service's stored copies of five Google suggest answers, dated 2026-10-09 08:28 UTC. Real public data, 11 weeks older than live_suggestions.json. Used as the 'earlier' side of the real comparison in sample_output.txt.",
+ "fetched": "2026-10-09",
+ "engines": {
+  "google": {
+   "stake vpn": [
+    "stake vpn",
+    "stake vpn reddit",
+    "stake vpn location",
+    "stake vpn apk",
+    "stake vpn free",
+    "stake vpn country",
+    "stake vpn not working",
+    "stake vpn friendly",
+    "stake vpn uk",
+    "stake vpn australia"
+   ],
+   "stake withdrawal": [
+    "stake withdrawal",
+    "stake withdrawal rules",
+    "stake withdrawal time",
+    "stake withdrawal to cash app",
+    "stake withdrawal minimum",
+    "stake withdrawal limit",
+    "stake withdrawal time reddit",
+    "stake withdrawal methods",
+    "stake withdrawal issues",
+    "stake withdrawal pending how long"
+   ],
+   "stake banned": [
+    "stake banned in illinois",
+    "stake banned in us",
+    "stake banned countries",
+    "stake banned in california",
+    "stake banned",
+    "stake banned in indiana",
+    "stake banned in florida",
+    "stake banned states",
+    "stake banned me",
+    "stake banned in india"
+   ],
+   "stake kyc": [
+    "stake kyc",
+    "stake kyc restricted",
+    "stake kyc reddit",
+    "stake kyc level 2",
+    "stake kyc verification",
+    "stake kyc account",
+    "stake kyc requirements",
+    "stake kyc level 3",
+    "stake kyc levels",
+    "stake kyc level 4"
+   ],
+   "roobet withdrawal": [
+    "roobet withdrawal",
+    "roobet withdrawal verification",
+    "roobet withdrawal rewards",
+    "roobet withdrawal limit",
+    "roobet withdrawal time",
+    "roobet withdrawal problem",
+    "roobet withdrawal declined",
+    "roobet withdrawal fee",
+    "roobet withdrawal proof",
+    "roobet withdrawal time in india"
+   ]
+  }
+ }
+}

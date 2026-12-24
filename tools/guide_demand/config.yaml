@@ -1,0 +1,422 @@
+# guide_demand config. Everything Marcos may want to tune is here.
+# Word lists below: plain words match whole words ("id" does not match "florida");
+# a * stands for any run of letters ("withdraw*" matches withdrawal, "where is * based" matches any name).
+# Checked live on 2026-12-24: the Google, YouTube and Yahoo endpoints and the FairGambling sitemap.
+# Not checked live: Bing (off), the Wikipedia article titles (off until a contact is set).
+
+schedule:
+  min_days_between_runs: 6.5      # one cycle a week; calls in between return nothing and make no requests
+  report_on_first_run: false      # first cycle only saves a baseline and sends one line
+
+limits:
+  max_requests_per_cycle: 900     # hard cap for one weekly cycle, all engines together (default seeds use about 820)
+  max_requests_per_run: 0         # 0 = finish the cycle in one call. Set 40 if called from a 5-minute job.
+  pause_seconds: 1.0              # wait between suggest calls
+  stop_engine_after_errors: 4     # consecutive errors before an engine is skipped for the rest of the cycle
+  user_agent: "guide-demand-tracker/1.0"
+
+# Every engine answers in the OpenSearch suggestion shape: ["query", ["suggestion", ...], ...]
+engines:
+  google:
+    enabled: true
+    name: Google
+    url: "https://suggestqueries.google.com/complete/search"
+    q_param: q
+    params: {client: firefox, hl: en, gl: us, ie: utf-8, oe: utf-8}
+  youtube:
+    enabled: true
+    name: YouTube
+    url: "https://suggestqueries.google.com/complete/search"
+    q_param: q
+    params: {client: firefox, ds: yt, hl: en, gl: us, ie: utf-8, oe: utf-8}
+  yahoo:
+    enabled: true
+    name: Yahoo
+    confirm_only: true            # Yahoo completes any word loosely; it may confirm a question, not add one
+    url: "https://ff.search.yahoo.com/gossip"
+    q_param: command
+    params: {output: fxjson}
+  bing:
+    enabled: false                # not verified live, see SPEC.md. Same shape per Microsoft's OpenSearch file.
+    name: Bing
+    url: "https://api.bing.com/osjson.aspx"
+    q_param: query
+    params: {}
+
+expansion:
+  deep_engines: [google]          # alphabet and question-word expansion only on this engine
+  alphabet: "abcdefghijklmnopqrstuvwxyz"
+  question_prefixes: [how, why, can, is, does, what, when, where]
+  deep_when_at_least: 10          # a seed that returns a full page gets expanded automatically
+  max_deep_seeds: 12
+
+# Entities: who or what a question is about. kind brand beats kind category.
+# q is the phrase used inside seed templates. templates picks the template set below.
+entities:
+  - {id: stake_us, name: Stake.us, kind: brand, category: sweepstakes, aliases: ["stake.us", "stake us"], q: "stake.us", templates: small}
+  - {id: stake, name: Stake, kind: brand, category: crypto_casino, aliases: ["stake", "stake.com", "stake com", "stake casino"], q: "stake", templates: casino, ambiguous: true}
+  - {id: roobet, name: Roobet, kind: brand, category: crypto_casino, aliases: ["roobet"], q: "roobet", templates: casino}
+  - {id: rainbet, name: Rainbet, kind: brand, category: crypto_casino, aliases: ["rainbet"], q: "rainbet", templates: casino}
+  - {id: rollbit, name: Rollbit, kind: brand, category: crypto_casino, aliases: ["rollbit"], q: "rollbit", templates: casino}
+  - {id: bcgame, name: BC.Game, kind: brand, category: crypto_casino, aliases: ["bc.game", "bc game", "bcgame"], q: "bc.game", templates: casino}
+  - {id: gamdom, name: Gamdom, kind: brand, category: crypto_casino, aliases: ["gamdom"], q: "gamdom", templates: casino}
+  - {id: shuffle, name: Shuffle, kind: brand, category: crypto_casino, aliases: ["shuffle casino", "shuffle.com", "shuffle com", "shuffle crypto"], q: "shuffle casino", templates: casino}
+  - {id: duel, name: Duel, kind: brand, category: crypto_casino, aliases: ["duel casino", "duel.com", "duel com"], q: "duel casino", templates: small}
+  - {id: metawin, name: MetaWin, kind: brand, category: crypto_casino, aliases: ["metawin"], q: "metawin", templates: small}
+  - {id: yeet, name: Yeet, kind: brand, category: crypto_casino, aliases: ["yeet casino", "yeet.com", "yeet com"], q: "yeet casino", templates: small}
+  - {id: goated, name: Goated, kind: brand, category: crypto_casino, aliases: ["goated casino", "goated.com", "goated com"], q: "goated casino", templates: small}
+  - {id: thrill, name: Thrill, kind: brand, category: crypto_casino, aliases: ["thrill casino", "thrill.com", "thrill com"], q: "thrill casino", templates: small}
+  - {id: winna, name: Winna, kind: brand, category: crypto_casino, aliases: ["winna casino", "winna.com", "winna com", "winna"], q: "winna casino", templates: small}
+  - {id: gamba, name: Gamba, kind: brand, category: crypto_casino, aliases: ["gamba casino", "gamba.com", "gamba com"], q: "gamba casino", templates: small}
+  - {id: kick, name: Kick, kind: brand, category: streaming, aliases: ["kick gambling", "kick streamer*", "kick stream*", "kick.com", "kick com"], q: "kick gambling", templates: none}
+  - {id: polymarket, name: Polymarket, kind: brand, category: prediction_market, aliases: ["polymarket"], q: "polymarket", templates: market}
+  - {id: kalshi, name: Kalshi, kind: brand, category: prediction_market, aliases: ["kalshi"], q: "kalshi", templates: market}
+  - {id: prediction_market, name: prediction markets, kind: category, category: prediction_market, aliases: ["prediction market*", "event contract*"]}
+  - {id: sweepstakes, name: sweepstakes casinos, kind: category, category: sweepstakes, aliases: ["sweepstakes casino*", "sweeps casino*", "sweepstake*", "social casino*", "sweeps coin*", "sweeps"]}
+  - {id: crypto_casino, name: crypto casinos, kind: category, category: crypto_casino, aliases: ["crypto casino*", "bitcoin casino*", "crypto gambling", "bitcoin gambling", "online casino*", "online gambling", "casino*", "gambling"]}
+
+templates:
+  casino:
+    - "is {q} legal in"
+    - "is {q} legit"
+    - "{q} vpn"
+    - "{q} kyc"
+    - "{q} withdrawal"
+    - "{q} banned"
+    - "{q} taxes"
+    - "why is {q}"
+    - "how does {q}"
+  market:
+    - "is {q} legal in"
+    - "is {q} legit"
+    - "{q} vpn"
+    - "{q} kyc"
+    - "{q} withdrawal"
+    - "{q} taxes"
+    - "{q} fees"
+    - "{q} vs"
+    - "why is {q}"
+    - "how does {q}"
+  small:
+    - "is {q} legit"
+    - "is {q} legal in"
+    - "{q} withdrawal"
+
+# Topic seeds with no brand. deep: true forces alphabet and question-word expansion.
+seeds:
+  - {q: "is stake legal in", deep: true}
+  - {q: "crypto casino kyc", deep: true}
+  - {q: "how to withdraw from stake", deep: false}
+  - {q: "kalshi vs polymarket", deep: true}
+  - {q: "provably fair", deep: true}
+  - {q: "sweepstakes casino legal", deep: true}
+  - {q: "is polymarket legal in", deep: true}
+  - {q: "is kalshi legal in", deep: true}
+  - "crypto casino vpn"
+  - "crypto casino withdrawal"
+  - "crypto casino taxes"
+  - "crypto casino scam"
+  - "crypto casino legal"
+  - "crypto casino license"
+  - "crypto casino account banned"
+  - "crypto casino refund"
+  - "crypto casino source of funds"
+  - "is crypto gambling legal in"
+  - "are crypto casinos"
+  - "no kyc casino"
+  - "online casino chargeback"
+  - "online casino won't pay"
+  - "online casino confiscated winnings"
+  - "online casino self exclusion"
+  - "online gambling taxes"
+  - "curacao gambling license"
+  - "anjouan gambling license"
+  - "how to check casino license"
+  - "how to verify provably fair"
+  - "provably fair seed"
+  - "what is rtp in"
+  - "casino house edge"
+  - "what is rakeback"
+  - "wagering requirements"
+  - "stake predictor"
+  - "are sweepstakes casinos"
+  - "sweepstakes casino banned"
+  - "sweepstakes casino taxes"
+  - "sweepstakes casino redemption"
+  - "are prediction markets"
+  - "prediction markets legal"
+  - "prediction markets taxes"
+  - "prediction markets gambling"
+  - "prediction market insider trading"
+  - "how do prediction markets"
+  - "polymarket us"
+  - "kalshi sports"
+  - "kick gambling"
+  - "gambling streamers fake money"
+  - "gambling losses refund"
+
+# Intents, checked top to bottom, first match wins. title uses {e} (entity name).
+# title_cat is used when the entity is a category. slug_any is matched against FairGambling slugs
+# (defaults to any). weight scales the score. standalone: a question with no brand or product word
+# still counts and is filed under this entity ("how to verify provably fair").
+intents:
+  - id: vpn
+    title: "Can you use a VPN on {e}? Rules, risks, confiscations"
+    title_cat: "Can you use a VPN at {e}? Rules, risks, confiscations"
+    any: [vpn, vpns, proxy, "restricted countr*", "restricted region*", "geo block*", "blocked countr*", "bypass"]
+    slug_any: [vpn, "restricted countr*", geoblock*]
+  - id: provably_fair
+    standalone: crypto_casino
+    title: "How to check a {e} bet is provably fair"
+    title_cat: "Provably fair explained: how to check a bet yourself"
+    any: ["provably fair", "provable fair*", "server seed", "client seed", seed, seeds, hash, nonce, rng, verifier, "fairness"]
+    slug_any: ["provably fair", seed, seeds, rng, fairness]
+  - id: cheats
+    standalone: crypto_casino
+    title: "Do {e} predictors, bots and hacks work?"
+    title_cat: "Do casino predictors, bots and hacks work?"
+    any: [predictor*, hack*, cheat*, script*, bot, bots, glitch*, exploit*, "crash signal*", signals]
+    slug_any: [predictor*, hack*, cheat*, bot, bots]
+  - id: comparison
+    title: "{e}: differences that matter"
+    title_cat: "{e} compared"
+    any: [vs, versus, "difference between", "compared to", "or"]
+    two_brands: true              # only when two known brands are named
+    weight: 0.9
+  - id: rivals
+    title: "{e} vs its rivals: how it compares"
+    title_cat: "{e} vs the alternatives"
+    any: [vs, versus, "compared to"]
+    weight: 0.6
+  - id: taxes
+    title: "Do you pay tax on {e} winnings?"
+    title_cat: "Do you pay tax on winnings from {e}?"
+    any: [tax, taxes, taxed, taxable, taxation, irs, 1099, "w2g", "w-2g", hmrc, "tax form*", "report winnings"]
+    slug_any: [tax, taxes, taxed, taxable, irs]
+  - id: kyc
+    title: "{e} KYC and source of funds checks: what they ask and why"
+    title_cat: "KYC and source of funds checks at {e}: what they ask and why"
+    any: [kyc, "know your customer", verif*, "source of funds", "source of wealth", "proof of address", "proof of income", "id", "identity", documents, selfie, "level 2", "level 3", "level 4", ssn, passport, anonymous*, "no kyc"]
+    slug_any: [kyc, verif*, "source of funds", anonymous*]
+  - id: account
+    title: "{e} banned or locked your account: what you can do"
+    title_cat: "A casino banned or locked your account: what you can do"
+    any: ["account banned", "banned account", "banned my account", "banned me", "got banned", "get banned", "getting banned", "banned for", "account ban", locked, suspend*, frozen, froze, freeze, "account closed", "closed my account", "closed account", "account restricted", "restricted account", "account disabled", confiscat*, seized, "won't pay", "wont pay", "not paying", refus*, "bonus abuse", "multi account*", "multiple accounts", void*]
+    slug_any: [banned, locked, suspend*, frozen, confiscat*, "won't pay", "refus*"]
+  - id: odds
+    standalone: crypto_casino
+    title: "{e} RTP and house edge: what the numbers mean"
+    title_cat: "RTP and house edge at {e}: what the numbers mean"
+    any: [rtp, "return to player", "house edge", "payout percentage", "payout rate"]
+    slug_any: [rtp, "house edge", "return to player"]
+  - id: withdrawal
+    title: "{e} withdrawals: times, limits, why they get stuck"
+    title_cat: "Withdrawals at {e}: times, limits, why they get stuck"
+    any: [withdraw*, "cash out", cashout, "cashing out", payout*, pending, "not received", "taking so long", "taking long", "stuck", redeem*, redemption*]
+    slug_any: [withdraw*, payout*, cashout, redeem*, redemption*]
+  - id: refund
+    title: "Can you get money back from {e}? Refunds, chargebacks, lawsuits"
+    title_cat: "Can you get gambling losses back from {e}? Refunds, chargebacks, lawsuits"
+    any: [refund*, chargeback*, "charge back", "money back", "get my money", "losses back", recover*, sue, suing, sued, lawsuit*, "class action", complain*]
+    slug_any: [refund*, chargeback*, "money back", lawsuit*, "class action", settlement*, recover*, sue, sues]
+  - id: self_exclusion
+    standalone: crypto_casino
+    title: "How to self-exclude or close your {e} account"
+    title_cat: "How to self-exclude from {e}"
+    any: ["self exclu*", "self-exclu*", "exclude myself", gamstop, "close account", "delete account", "close my account", "delete my account", "deactivate", "take a break", "cool off", "cooling off", "block myself", gamban, addiction, addicted]
+    slug_any: ["self exclu*", gamstop, gamban, addiction]
+  - id: insider
+    title: "Insider trading on {e}: what the rules say"
+    title_cat: "Insider trading on {e}: what the rules say"
+    any: ["insider trading", insider*, manipulat*, "wash trading"]
+    slug_any: [insider*, manipulat*, "wash trading"]
+  - id: legality
+    title: "Is {e} legal where you live? Country and US state list"
+    title_cat: "Are {e} legal where you live? Country and US state list"
+    any: [legal, legally, illegal, legality, lawful, banned, ban, bans, "allowed in", "available in", "banned in", "banned from", "ban in", "banned on", "banned countr*", "banned states", "state ban*", "which states", "what states", "which countr*", "what countr*", states, countries, "how old", "age limit", "age requirement", "minimum age", "work in", "works in", "play in", "use in", "available", regulated, regulation*, cftc, "gambling law*"]
+    slug_any: [legal, illegal, legality, "banned in", states, "state by state", countries, lawful]
+  - id: trust
+    title: "Is {e} legit? What the record shows"
+    title_cat: "Are {e} legit? How to tell"
+    any: [legit, legitimate, scam, scams, scammed, scamming, safe, "safe to use", rigged, trustworthy, trusted, fake, fraud*, "real or fake", "is it real", ponzi, "shut down", "shutting down", "going out of business", "under investigation", investigat*]
+    slug_any: [legit, scam, scams, rigged, fraud*, investigat*, "shut down"]
+  - id: licence
+    title: "{e} licence and owner: who regulates it"
+    title_cat: "Licences at {e}: Curacao, Anjouan and what they are worth"
+    any: [license*, licence*, licensing, curacao, "curaçao", anjouan, "isle of man", kahnawake, "who owns", owner, owners, "owned by", founder*, ceo, "parent company", "based in", headquarter*, "where is * based", "where is * located"]
+    slug_any: [license*, licence*, curacao, "cura ao", anjouan, owner, owns, founder*]
+  - id: fees
+    title: "{e} fees: what you pay to trade, deposit and withdraw"
+    title_cat: "Fees at {e}: what you pay to trade, deposit and withdraw"
+    any: [fee, fees, commission*, "make money", "makes money", "make their money", "makes its money", spread, maker, taker]
+    slug_any: [fee, fees, "make money", "makes money"]
+  - id: resolution
+    title: "How {e} settles markets and what happens in a dispute"
+    title_cat: "How {e} settle markets and what happens in a dispute"
+    any: [resolve*, resolution*, settle*, settlement, uma, oracle*, dispute*]
+    slug_any: [resolv*, resolution*, settle*, oracle*, dispute*]
+  - id: rewards
+    standalone: crypto_casino
+    title: "{e} rakeback, VIP and wagering rules explained"
+    title_cat: "Rakeback, VIP and wagering rules at {e} explained"
+    any: [rakeback, "rake back", vip, "wagering requirement*", "wager requirement*", "playthrough", "rollover", "reload", "bonus terms", "level up", "max bet"]
+    slug_any: [rakeback, vip, wagering, rollover]
+  - id: streamers
+    title: "{e} streamers: who is paid, and is the money real"
+    title_cat: "Gambling streamers: who is paid, and is the money real"
+    any: [streamer*, streaming, streams, "fake money", "fake balance", sponsor*, drake, "adin ross", xqc, trainwreck*, roshtein, "sponsored"]
+    slug_any: [streamer*, streaming, streams, "fake cash", "fake money", sponsor*]
+  - id: deposits
+    title: "How to deposit on {e}: crypto, cards and what gets blocked"
+    title_cat: "How to deposit at {e}: crypto, cards and what gets blocked"
+    any: [deposit*, "buy crypto", "credit card", "debit card", paypal, "cash app", cashapp, "apple pay", venmo, "payment method*", "bank transfer", "minimum deposit", usdc, usdt, wallet]
+    slug_any: [deposit*, "payment method*"]
+  - id: basics
+    title: "How {e} works"
+    title_cat: "How {e} work"
+    any: ["how does", "how do", "how it works", "what is", "what are", explained, "for beginners", "how to use", "how to bet", "how to trade", "work", "works"]
+    slug_any: ["what is", "what are", "how does", "how do", explained]
+    weight: 0.7
+
+noise:
+  # Affiliate and spam topics FairGambling does not write. A match drops the suggestion.
+  drop_any:
+    - "bonus code*"
+    - "promo code*"
+    - promo
+    - promos
+    - promotion*
+    - coupon*
+    - "referral*"
+    - "refer a friend"
+    - refer
+    - "affiliate*"
+    - "invite code*"
+    - "code"
+    - "codes"
+    - "free spins"
+    - "no deposit"
+    - "free money"
+    - "free bet*"
+    - "free sc"
+    - "free coins"
+    - "welcome bonus"
+    - "sign up bonus"
+    - "signup bonus"
+    - "deposit bonus"
+    - "drop code*"
+    - bonus*
+    - best
+    - top
+    - "top 10"
+    - review
+    - reviews
+    - "sites like"
+    - "similar to"
+    - alternative*
+    - "list of"
+    - login
+    - "log in"
+    - "sign in"
+    - "sign up"
+    - signup
+    - "register account"
+    - registration
+    - download
+    - apk
+    - app
+    - apps
+    - ios
+    - android
+    - mirror*
+    - link
+    - links
+    - url
+    - "customer service"
+    - "customer support"
+    - "support number"
+    - "phone number"
+    - "contact number"
+    - "live chat"
+    - email
+    - stock
+    - stocks
+    - "share price"
+    - ipo
+    - valuation
+    - "net worth"
+    - careers
+    - jobs
+    - salary
+    - internship
+    - logo
+    - png
+    - "odds today"
+    - "predictions today"
+    - "election odds"
+    - "super bowl"
+    - tips
+    - picks
+    - "big win*"
+    - meme
+    - memes
+    - song
+    - lyrics
+    - merch
+    - hoodie
+    - f1
+    - ufc
+    - "sauber"
+    - "everton"
+  # Phrases that survive the drop list above (checked first).
+  protect: ["cash app", "bonus abuse", "bonus terms"]
+  # Words removed from a suggestion before matching (site modifiers and years keep the question the same).
+  strip_tokens: [reddit, quora, twitter, youtube, tiktok, forum, "2024", "2025", "2026", "2027"]
+  # If nothing is left after the brand except these words, the query is navigational and dropped.
+  navigational: [casino, casinos, slots, slot, com, us, online, website, site, official, crypto, gambling, game, games, bet, betting, sportsbook, sports, originals, the, a, www, market, markets]
+  # A brand marked ambiguous (stake, a common English word) needs one of these or an intent to count.
+  context_any: [casino*, gambl*, crypto, bitcoin, bet, bets, betting, wager*, deposit*, withdraw*, kyc, vpn, "stake.com", "stake.us", plinko, mines, crash, dice, limbo]
+  min_tokens: 2
+  max_tokens: 12
+
+fairgambling:
+  sitemap: "https://www.fairgambling.com/sitemap-editorial.xml"
+  guide_sections: [guides]
+  other_sections: [news, spotlight, investigations]
+  refresh_after_days: 120         # a matching guide older than this is flagged for refresh
+  fetch_guide_text: true          # read matched guides (at most 12 pages) to see which brands and places they miss
+  max_guide_fetches: 12
+
+# Wikipedia article per entity, for the 28-day interest line. Official Wikimedia pageviews API, free, no key.
+# Titles are from memory and not checked live. A wrong title only adds one counted error.
+wikipedia:
+  enabled: true
+  contact: ""                     # Wikimedia requires contact details. Put an email or URL here to switch this on.
+  project: en.wikipedia
+  days: 56
+  pages:
+    polymarket: Polymarket
+    kalshi: Kalshi
+    prediction_market: Prediction_market
+    crypto_casino: Online_gambling
+
+report:
+  max_ideas: 12
+  min_cluster_size: 3             # fewer distinct questions than this is not an idea
+  max_per_intent: 3               # one idea per intent and product type (casino, sweepstakes, prediction
+                                  # market), at most this many per intent; other brands go in "Same pattern"
+  max_per_entity: 3
+  questions_per_idea: 4
+  max_refresh_lines: 5            # lines in the "Guides to refresh" block, one per existing guide
+  csv_keep_cycles: 52
+  prune_after_days: 180           # forget a question not seen for this long
+  weights:
+    size: 10          # x log2(1 + distinct questions)
+    engine: 4         # per extra engine that showed the topic
+    new: 6            # per new question, capped at 5
+    question: 2       # x share of suggestions phrased as questions
+    gap: 15           # no FairGambling guide
+    refresh: 8        # guide exists but looks stale or incomplete
+    covered: -25      # guide exists and looks current
+    news: 3           # FairGambling news exists to link from the guide
+    wiki_up: 5        # Wikipedia views up 25% or more in 28 days
