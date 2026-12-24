@@ -292,7 +292,7 @@ def log(*a):
         return
     if QUIET:
         k = msg.split(":")[0].split(" ")[0]
-        m = re.search(r"\b([45]\d\d) (?:Client|Server) Error|(Timeout|ConnectionError|SSLError|JSONDecodeError|ChunkedEncodingError|rate limited)", msg)
+        m = re.search(r"\b([45]\d\d) (?:Client|Server) Error|(Timeout|ConnectionError|SSLError|JSONDecodeError|ChunkedEncodingError|rate limited|cut off|no tool answer)", msg)
         if m and k not in ("newslimit",):
             k += "/" + (m.group(1) or m.group(2).replace(" ", "_"))
         with LOCK:
