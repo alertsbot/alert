@@ -158,6 +158,11 @@ class Http:
         a = requests.adapters.HTTPAdapter(pool_connections=64, pool_maxsize=64, max_retries=0)
         self.s.mount("https://", a)
         self.s.mount("http://", a)
+        # Chain nodes get connections of their own. In the shared pool the site check (96 threads) pushes them
+        # out all the time, and every request to a node then pays for a new secure connection.
+        self.r = requests.Session()
+        self.r.headers["User-Agent"] = UA
+        self.r.mount("https://", requests.adapters.HTTPAdapter(pool_connections=16, pool_maxsize=32, max_retries=0))
 
     HOST_LIMIT = {"blockscout.com": 3, "explorer.etherlink.com": 2, "api.etherscan.io": 4, "apilist.tronscanapi.com": 3,
                   "api.trongrid.io": 4, "api.gdeltproject.org": 1}
@@ -233,6 +238,10 @@ class Http:
     def post(self, url, **kw):
         kw.setdefault("timeout", TIMEOUT)
         return self.s.post(url, **kw)
+
+    def rpc_post(self, url, **kw):
+        kw.setdefault("timeout", TIMEOUT)
+        return self.r.post(url, **kw)
 
     def snippet(self, url, limit=60000):
         """GET a page but read at most `limit` bytes (cheap site checks)."""
@@ -516,7 +525,7 @@ def wallets_usd_rpc(http, chain, addresses, eth_usd):
         body = [dict(c, jsonrpc="2.0", id=i) for i, (_, _, c) in enumerate(chunk)]
         got = None
         try:
-            r = http.post(node, json=body, timeout=15)
+            r = getattr(http, "rpc_post", http.post)(node, json=body, timeout=15)
             if r.status_code == 429 and node == RPC[chain] and chain in RPC_ALT:
                 node = RPC_ALT[chain]  # the public node is throttling: the chain's own node for the rest of this read
                 continue
@@ -1859,7 +1868,7 @@ def rpc(http, chain, method, params, logs=False):
     url = RPC_LOGS.get(chain, RPC[chain]) if method == "eth_getLogs" or logs else RPC[chain]
     j = None
     for wait in (1.5, 3.0, 0):
-        r = http.post(url, json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, timeout=12)
+        r = getattr(http, "rpc_post", http.post)(url, json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, timeout=12)
         try:
             j = r.json() if r.status_code not in (429, 502, 503) else None
         except ValueError:
@@ -2149,33 +2158,46 @@ def check_chains(cfg, state, http, t, budget=None, base_dir="."):
                         ethp = eth_price(http)
                     px = ethp
                 dep[f"{chain}:{dst}"] = dep.get(f"{chain}:{dst}", 0) + int(l["data"], 16) / 10 ** dec * px
-        # 2 + 3. watched contracts
-        for c in contracts.get(chain, []):
-            a = c["address"].lower()
-            for l in scan_logs(http, chain, frm, to, a, [list(ADMIN_TOPICS)], step):
+        # 2 + 3. watched contracts: all of a chain's contracts in two searches per span
+        cs = {c["address"].lower(): c for c in contracts.get(chain, [])}
+        if cs:
+            for l in scan_logs(http, chain, frm, to, list(cs), [list(ADMIN_TOPICS)], step):
+                a = l["address"].lower()
+                if a not in cs:
+                    continue
                 ev = ADMIN_TOPICS.get(l["topics"][0], "admin event")
                 out.append(Alert(HIGH, "chain", f"adm:{l['transactionHash']}:{l['logIndex']}",
-                    f"CONTRACT {ev.upper()}: {c['name']} ({chain} {a[:10]}…) {EXPLORER[chain]}/tx/{l['transactionHash']}"))
-            ctoks = list({x.lower() for x in c.get("tokens", [])} | set(MAJOR.get(chain, {})))
-            for l in scan_logs(http, chain, frm, to, ctoks, [TOPIC["Transfer"], pad(a)], step):
-                amt = int(l["data"], 16)
-                blk = int(l["blockNumber"], 16)
-                try:
-                    bal = balance_at(http, chain, l["address"], a, blk, head)
-                except Exception:
-                    continue  # read too late to know what the contract held at that moment
-                share = amt / (amt + bal) if amt + bal else 0
-                if share >= c.get("drain_share", 0.5) and amt > 0:
+                    f"CONTRACT {ev.upper()}: {cs[a]['name']} ({chain} {a[:10]}…) {EXPLORER[chain]}/tx/{l['transactionHash']}"))
+            toks_of = {a: {x.lower() for x in c.get("tokens", [])} | set(MAJOR.get(chain, {})) for a, c in cs.items()}
+            sent = {}
+            for l in scan_logs(http, chain, frm, to, sorted(set().union(*toks_of.values())), [TOPIC["Transfer"], [pad(a) for a in cs]], step):
+                a, tok = unpad(l["topics"][1]).lower(), l["address"].lower()
+                if a in cs and tok in toks_of[a] and int(l["data"], 16) > 0:
+                    sent.setdefault((a, tok), []).append(l)
+            for (a, tok), logs in sent.items():
+                c = cs[a]
+                # a drain is among the biggest transfers; of equal ones the latest left the least behind
+                logs.sort(key=lambda l: (-int(l["data"], 16), -int(l["blockNumber"], 16)))
+                for l in logs[:5]:
+                    amt = int(l["data"], 16)
+                    blk = int(l["blockNumber"], 16)
                     try:
-                        if funded_then_paid(http, chain, l["address"], a, blk, head, step):
-                            continue  # topped up and paid out again: what this contract is for
+                        bal = balance_at(http, chain, tok, a, blk, head)
                     except Exception:
-                        pass
-                    sym = MAJOR.get(chain, {}).get(l["address"].lower(), (l["address"][:10],))[0]
-                    # one alert per contract and day, however many transfers the money leaves in
-                    out.append(Alert(HIGH, "chain", f"drain:{chain}:{a}:{day}",
-                        f"CONTRACT DRAINED: {c['name']} sent {share:.0%} of its {sym} balance to {unpad(l['topics'][2])} "
-                        f"on {chain}. {EXPLORER[chain]}/tx/{l['transactionHash']}"))
+                        continue  # read too late to know what the contract held at that moment
+                    share = amt / (amt + bal) if amt + bal else 0
+                    if share >= c.get("drain_share", 0.5):
+                        try:
+                            if funded_then_paid(http, chain, tok, a, blk, head, step):
+                                continue  # topped up and paid out again: what this contract is for
+                        except Exception:
+                            pass
+                        sym = MAJOR.get(chain, {}).get(tok, (tok[:10],))[0]
+                        # one alert per contract and day, however many transfers the money leaves in
+                        out.append(Alert(HIGH, "chain", f"drain:{chain}:{a}:{day}",
+                            f"CONTRACT DRAINED: {c['name']} sent {share:.0%} of its {sym} balance to {unpad(l['topics'][2])} "
+                            f"on {chain}. {EXPLORER[chain]}/tx/{l['transactionHash']}"))
+                        break
         return out, mv, dep
 
     def one(chain):

@@ -808,6 +808,22 @@ def test_contract_really_drained_rings_once():
     assert len(got) == 1 and "CONTRACT DRAINED" in got[0].text and got[0].level == radar.HIGH
 
 
+def test_busy_contract_costs_a_handful_of_lookups_not_one_per_payout():
+    head = 1_000_000
+    calls = [0]
+    busy = [(head - 400_000, POOL, BANK, 5_000_000)] + [(head - 800 + i, BANK, BOTS[i % 3], 100 + i) for i in range(600)]
+    inner = ledger_node(head, busy)
+
+    def node(url, body):
+        calls[0] += 1
+        return inner(url, body)
+    cfg = dict(CFG, wallets=[], wallets_csv="none.csv", contracts=[{"name": "Test bank", "chain": "etherlink", "address": BANK, "tokens": [TOK]},
+                                                                   {"name": "Other", "chain": "etherlink", "address": POOL, "tokens": [TOK]}])
+    host = radar.RPC["etherlink"].split("//")[1].split("/")[0]
+    got = radar.check_chains(cfg, {"chainwatch": {"etherlink": head - 900}}, FakeHttp({host: node}), T)
+    assert not [a for a in got if a.key.startswith("drain:")] and calls[0] < 40
+
+
 def test_old_payout_is_not_measured_against_todays_balance():
     head = 1_000_000
     # read hours late: the contract paid out a third of what it held, and is empty today for other reasons
