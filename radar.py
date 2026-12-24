@@ -1091,6 +1091,72 @@ def poland_blocklist(cfg, regs, http, t):
     return alerts
 
 
+def block_brands(domains):
+    """{watched brand: the first domain on the list that carries it}."""
+    found = {}
+    for dom in domains:
+        label = dom.lower().split("/")[0]
+        for b in BLOCK_BRANDS:
+            if b in label and (len(b) > 5 or re.search(r"(^|[^a-z])" + re.escape(b) + r"([^a-z]|$)|^" + re.escape(b), label)) \
+                    and not (b == "sportsbet" and "sportsbetting" in label):
+                found.setdefault(b, dom)
+    return found
+
+
+BLOCKLISTS = [  # national lists of gambling domains that internet providers must block, each read from the regulator's own site
+    {"id": "be", "country": "Belgium", "body": "the Gaming Commission", "kind": "html", "min": 300,
+     "url": "https://www.gamingcommission.be/en/gaming-commission/illegal-games-of-chance/list-of-illegal-gambling-sites"},
+    {"id": "cy", "country": "Cyprus", "body": "the National Betting Authority", "kind": "text", "min": 300,
+     "url": "https://nba.gov.cy/wp-content/uploads/BlockingListLatest.txt", "page": "https://nba.gov.cy/en/"},
+    {"id": "gr", "country": "Greece", "body": "the Hellenic Gaming Commission", "kind": "xlsx", "min": 300,
+     "url": "https://hgc.gov.gr/wp-content/uploads/blacklist_en.xlsx", "page": "https://hgc.gov.gr/en/public-players/blacklist/"},
+]
+DOMAIN_RE = re.compile(r"(?<![\w@/.-])((?:[a-z0-9-]+\.)+[a-z]{2,12})(?![\w-])")
+
+
+def blocklist_domains(b, http):
+    r = http.get(b["url"], retry=False, timeout=40)
+    r.raise_for_status()
+    if b["kind"] == "xlsx":  # a spreadsheet is a zip of XML: the cell texts are in one file
+        import io
+        import zipfile
+        z = zipfile.ZipFile(io.BytesIO(r.content))
+        text = " ".join(z.read(n).decode("utf-8", "replace") for n in z.namelist() if n.endswith("sharedStrings.xml") or "worksheets/sheet" in n)
+        text = re.sub(r"<[^>]+>", " ", text)
+    elif b["kind"] == "html":
+        text = re.sub(r"<script.*?</script>|<style.*?</style>|<[^>]+>", " ", r.text, flags=re.S | re.I)
+    else:
+        text = r.text
+    return sorted(set(DOMAIN_RE.findall(text.lower())))
+
+
+def blocklists(cfg, regs, http, t, lists=None):
+    """Only the first appearance of a watched brand on a country's list is news: the day that country starts
+    blocking it. Mirrors of the same brand are added all the time and say nothing."""
+    alerts = []
+    for b in lists or BLOCKLISTS:
+        try:
+            doms = blocklist_domains(b, http)
+            if len(doms) < b.get("min", 300):
+                raise ValueError("list not read")
+        except Exception as e:
+            log(f"blocklist {b['id']}: {type(e).__name__}")
+            continue
+        st = regs.setdefault("block_" + b["id"], {})
+        first = "at" not in st  # the first read only records what is there
+        seen = set(st.get("brands") or [])
+        for brand, dom in sorted(block_brands(doms).items()):
+            if brand in seen:
+                continue
+            seen.add(brand)
+            if not first:
+                alerts.append(Alert(HIGH, "register", f"reg:{b['id']}:{brand}", f"{b['country'].upper()} BLOCKS A {brand.upper()} DOMAIN: {dom} is now on "
+                                    f"{b['body']}'s list of illegal gambling sites that internet providers must block. First {brand} domain on that "
+                                    f"list. {b.get('page') or b['url']}"))
+        st["brands"], st["n"], st["at"] = sorted(seen), len(doms), iso(t)
+    return alerts
+
+
 def check_registers(cfg, state, http, t, budget=None):
     rcfg = cfg.get("registers", {})
     regs = state.setdefault("registers", {})
@@ -1150,6 +1216,8 @@ def check_registers(cfg, state, http, t, budget=None):
             alerts += poland_blocklist(cfg, regs, http, t)
         except Exception as e:
             log(f"poland: {type(e).__name__}")  # tried again at the next turn, half a day on
+    if rcfg.get("blocklists", True) and due(jobs, "blocklists", t, rcfg.get("blocklists_every_minutes", 360)) and not (budget and not budget.ok(40)):
+        alerts += blocklists(cfg, regs, http, t)
     return alerts
 
 
@@ -1836,7 +1904,9 @@ def pacer_feeds(ccfg, st, seen, http, t, cur, budget=None):
         if budget and not budget.ok(25):
             break
         try:
-            r = http.get(f"https://ecf.{court}.uscourts.gov/cgi-bin/rss_outside.pl", retry=False, timeout=20)
+            # the appeals courts (ca4, cadc...) run another system with its own feed; the entries have the same shape
+            path = "cmecf/servlet/TransportRoom?servlet=RSSGenerator" if re.match(r"ca(\d+|dc|fc)$", court) else "cgi-bin/rss_outside.pl"
+            r = http.get(f"https://ecf.{court}.uscourts.gov/{path}", retry=False, timeout=20)
             r.raise_for_status()
             body = r.text
         except Exception as e:
@@ -2976,6 +3046,7 @@ def record_health(state, name, ok, t):
 
 HEALTH_NAMES = {
     "x": ("X posts", "X limits cloud servers"),
+    "markets": ("Prediction market disputes", ""), "complaints": ("Complaint boards", ""),
     "forum": ("BitcoinTalk", ""),
     "messages": ("On-chain messages", "the free block explorer blocks cloud servers; add ETHERSCAN_API_KEY to turn this back on"),
     "discover": ("Wallet discovery", "the free block explorer blocks cloud servers"),
@@ -7921,7 +7992,98 @@ def check_solana(cfg, state, http, t, budget=None, base_dir="."):
     alerts += fan_in(state, moves, t, cfg)
     return alerts
 
-CHECKS = {"forum": check_forum, "freezes": check_freezes, "proposals": check_freeze_proposals, "tokens": check_tokens,
+# ---------------------------------------------------------------- prediction markets: disputed resolutions
+def check_markets(cfg, state, http, t, budget=None):
+    """Polymarket's own data says which markets have their proposed outcome under dispute. A dispute on a market
+    with real money in it is seen here the minute it is raised, not when an outlet writes it up."""
+    mcfg = cfg.get("markets", {}) or {}
+    st = state.setdefault("markets", {})
+    if not mcfg.get("polymarket_disputes", True) or not due(st, "at", t, mcfg.get("every_minutes", 20)):
+        return []
+    rows = http.get("https://gamma-api.polymarket.com/markets?uma_resolution_status=disputed&closed=false&limit=100&order=volumeNum&ascending=false",
+                    retry=False, timeout=20).json()
+    if not isinstance(rows, list):
+        raise ValueError("markets not read")
+    first = "seen" not in st
+    seen, alerts = dict(st.get("seen") or {}), []
+    floor = mcfg.get("dispute_min_usd", 1000000)
+    for m in rows:
+        mid, vol = str(m.get("id") or ""), float(m.get("volumeNum") or 0)
+        try:
+            n = json.loads(m.get("umaResolutionStatuses") or "[]").count("disputed")
+        except ValueError:
+            n = 1
+        if not mid or vol < floor or m.get("umaResolutionStatus") != "disputed":
+            continue
+        had = seen.get(mid, 0)
+        seen[mid] = max(n, had)
+        if first or had:
+            continue  # told once per market: later rounds of the same dispute are the same story
+        q = re.sub(r"\s+", " ", str(m.get("question") or "")).strip()
+        alerts.append(Alert(LOW, "pages", f"pm:dispute:{mid}", f"POLYMARKET RESOLUTION DISPUTED: \"{q[:160]}\" (${vol / 1e6:.1f}M traded). The proposed "
+                            f"outcome has been challenged through the UMA oracle" + (f", {n} times so far" if n > 1 else "") + ". Polymarket's own "
+                            f"market data. https://polymarket.com/market/{m.get('slug') or ''}"))
+    st["seen"] = dict(list(seen.items())[-3000:])
+    print(f"markets: {len(rows)} disputed, {len(alerts)} new over ${floor / 1e6:.0f}M")
+    return alerts
+
+
+# ---------------------------------------------------------------- player complaint boards
+COMPLAINT_BOARDS = [{"id": "ag", "name": "AskGamblers", "url": "https://www.askgamblers.com/casino-complaints",
+                     "link_pattern": r"/casino-complaints/[a-z0-9-]{25,}"}]
+MONEY_STUCK_RE = re.compile(r"withdraw|payout|redemption|redeem|cash ?out|not paid|refus|unpaid|delay|pending|confiscat|closed|blocked|locked|"
+                            r"frozen|verif|kyc|winnings|balance", re.I)
+
+
+def check_complaints(cfg, state, http, t, budget=None):
+    """One complaint about a casino is nothing. Several new ones about the same watched brand within three days
+    is the earliest sign there is that payouts have stopped, days before anybody writes about it."""
+    ccfg = cfg.get("complaints", {}) or {}
+    st = state.setdefault("complaints", {})
+    if not ccfg.get("on", True) or not due(st, "at", t, ccfg.get("every_minutes", 30)):
+        return []
+    watched = {brand_norm(b) for b in cfg.get("wallet_brands", []) + (cfg.get("forum", {}) or {}).get("brands", []) + TIER1 + BLOCK_BRANDS
+               + (cfg.get("news", {}) or {}).get("extra_brands", []) + ccfg.get("brands", [])}
+    seen, log_ = set(st.get("seen") or []), list(st.get("log") or [])
+    got = 0
+    for b in ccfg.get("boards") or COMPLAINT_BOARDS:
+        try:
+            r = http.get(b["url"], retry=False, timeout=20)
+            r.raise_for_status()
+            links = page_links({"url": b["url"], "link_pattern": b["link_pattern"]}, r.text)
+        except Exception as e:
+            log(f"complaints {b['id']}: {type(e).__name__}")
+            continue
+        first = b["id"] not in (st.get("boards") or [])
+        st["boards"] = sorted(set(st.get("boards") or []) | {b["id"]})
+        for url, title in links:
+            if url in seen or " - " not in title:
+                continue
+            seen.add(url)
+            got += 1
+            shown = re.sub(r"\s+(casino|sportsbook|sweepstakes|social casino)$", "", title.split(" - ")[0].strip(), flags=re.I)
+            brand = brand_norm(shown)
+            if first or brand not in watched or not MONEY_STUCK_RE.search(title):
+                continue
+            log_.append([iso(t), brand, b["name"], cut(re.sub(r"\s+(Resolved|Unresolved|Rejected|Opened|Closed)$", "", title.split(" - ", 1)[1].strip()), 90), url, shown])
+    cutoff = iso(t - dt.timedelta(hours=ccfg.get("window_hours", 72)))
+    log_ = [x for x in log_ if x[0] >= cutoff]
+    alerts, told = [], dict(st.get("told") or {})
+    for brand in sorted({x[1] for x in log_}):
+        rows = [x for x in log_ if x[1] == brand]
+        last = told.get(brand)
+        if len(rows) < ccfg.get("cluster", 3) or (last and t - parse_iso(last) < dt.timedelta(days=ccfg.get("quiet_days", 7))):
+            continue
+        told[brand] = iso(t)
+        alerts.append(Alert(HIGH, "forum", f"cmp:{brand}:{t:%Y%m%d}", f"COMPLAINT CLUSTER: {len(rows)} new player complaints about {rows[-1][5]} in "
+                            f"{ccfg.get('window_hours', 72)} hours on {', '.join(sorted({x[2] for x in rows}))}, all about money or accounts: "
+                            + "; ".join(x[3] for x in rows[-4:]) + f". {rows[-1][4]}"))
+    st["seen"], st["log"], st["told"] = sorted(seen)[-6000:], log_[-400:], told
+    print(f"complaints: {got} new, {len(log_)} on watched brands in the window, {len(alerts)} clusters")
+    return alerts
+
+
+CHECKS = {"markets": check_markets, "complaints": check_complaints, "forum": check_forum, "freezes": check_freezes, "proposals": check_freeze_proposals, "tokens": check_tokens,
           "wallets": check_wallets, "discover": discover_wallets, "chains": check_chains, "messages": check_messages,
           "hacks": check_hacks, "sites": check_sites, "news": check_news, "outlets": check_outlets,
           "registers": check_registers, "pages": check_pages, "telegram": check_telegram, "x": check_x, "courts": check_courts,

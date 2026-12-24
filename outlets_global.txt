@@ -860,3 +860,13 @@ https://www.alquds.co.uk/feed/ cc:GB
 https://www.elkhabar.com/feed/ cc:DZ
 https://www.ennaharonline.com/feed/ cc:DZ
 https://www.okaz.com.sa/rssFeed/0 cc:SA
+
+# ---------- investigative outlets (a document-backed investigation into an operator is a top story)
+https://www.occrp.org/en/feed cc:US
+https://www.icij.org/feed/ cc:US
+https://josimarfootball.com/feed/ cc:NO
+https://www.ftm.eu/feed cc:NL
+https://www.bellingcat.com/feed/ cc:NL
+https://www.propublica.org/feeds/propublica/main cc:US
+thebureauinvestigates.com cc:GB
+playthegame.org cc:DK

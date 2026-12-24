@@ -240,3 +240,81 @@ def test_a_measurement_and_a_report_on_one_brand_name_each_other():
     assert "The radar's own check on this brand: WALLET DRAIN: Roobet 3" in radar.digest_item(CFG, news, [])
     assert "In the news on the same brand: Roobet players report withdrawals stuck" in radar.format_urgent(CFG, drain, T)
     radar.OWN.update(facts={}, news={})
+
+
+class Page:
+    def __init__(self, text="", data=None, status=200, content=b""):
+        self.text, self._data, self.status_code, self.content = text, data, status, content
+
+    def json(self):
+        return self._data
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise RuntimeError("http")
+
+
+class Site:
+    def __init__(self, pages):
+        self.pages, self.calls = pages, []
+
+    def get(self, url, **kw):
+        self.calls.append(url)
+        v = next((v for k, v in self.pages.items() if k in url), None)
+        return v() if callable(v) else v if v is not None else Page(status=404)
+
+
+def test_a_country_starting_to_block_a_watched_brand_is_told_once():
+    doms = [f"casino{i}.example-bet.com" for i in range(400)]
+    lst = [{"id": "zz", "country": "Ruritania", "body": "the gaming board", "kind": "text", "min": 300, "url": "https://lists.test/block.txt"}]
+    regs = {}
+    http = Site({"lists.test": lambda: Page("\n".join(doms))})
+    assert radar.blocklists(CFG, regs, http, T, lst) == []          # the first read only records
+    doms += ["roobet77.com", "sportsbetting-tips.com"]
+    got = radar.blocklists(CFG, regs, http, T + H, lst)
+    assert len(got) == 1 and "RURITANIA BLOCKS A ROOBET DOMAIN: roobet77.com" in got[0].text and got[0].key == "reg:zz:roobet"
+    assert radar.blocklists(CFG, regs, http, T + 2 * H, lst) == []
+    http.pages["lists.test"] = lambda: Page("<html>moved</html>")
+    assert radar.blocklists(CFG, regs, http, T + 3 * H, lst) == [] and regs["block_zz"]["n"] == 402   # a page that is not the list changes nothing
+
+
+def test_a_disputed_market_with_real_money_is_told_once():
+    row = lambda i, vol, st="disputed": {"id": str(i), "question": f"Will thing {i} happen?", "slug": f"thing-{i}", "volumeNum": vol,
+                                          "umaResolutionStatus": st, "umaResolutionStatuses": '["proposed", "disputed"]'}
+    rows = [row(1, 5e6)]
+    http, st = Site({"gamma-api": lambda: Page(data=list(rows))}), {}
+    assert radar.check_markets(CFG, st, http, T) == []              # what is already disputed on the first read is not news
+    rows += [row(2, 2.5e6), row(3, 900)]
+    got = radar.check_markets(CFG, st, http, T + H)
+    assert [a.key for a in got] == ["pm:dispute:2"] and "$2.5M traded" in got[0].text and got[0].check == "pages"
+    assert radar.check_markets(CFG, st, http, T + 2 * H) == []
+    assert radar.check_markets(CFG, st, http, T + 2 * H + dt.timedelta(minutes=5)) == [] and len(http.calls) == 3   # not asked more often than set
+
+
+def test_three_new_complaints_about_one_watched_brand_make_one_alert():
+    link = lambda slug, title: f'<a href="/casino-complaints/{slug}-{"x" * 25}">{title}</a>'
+    old = [link("a1", "Some Casino - Bonus not credited"), link("a2", "Roobet Casino - Old delayed withdrawal Resolved")]
+    page = [old[:]]
+    http, st = Site({"askgamblers": lambda: Page("<html>" + "".join(page[0]) + "</html>")}), {}
+    assert radar.check_complaints(CFG, st, http, T) == []
+    page[0] = old + [link("b1", "Roobet Casino - Withdrawal pending for 9 days $4,000"), link("b2", "Roobet Casino - Account closed after a win"),
+                     link("b3", "Unknownbrandxyz Casino - Withdrawal refused"), link("b4", "Roobet Casino - Great new slots")]
+    assert radar.check_complaints(CFG, st, http, T + H) == []       # two about money: not yet a cluster
+    page[0] += [link("b5", "Roobet Casino - Payout refused, KYC loop")]
+    got = radar.check_complaints(CFG, st, http, T + 2 * H)
+    assert len(got) == 1 and "3 new player complaints about Roobet" in got[0].text and "Payout refused" in got[0].text and got[0].check == "forum"
+    page[0] += [link("b6", "Roobet Casino - Withdrawal delayed again")]
+    assert radar.check_complaints(CFG, st, http, T + 3 * H) == []   # one cluster alert a week per brand
+
+
+def test_appeals_courts_are_read_from_their_own_feed():
+    feed = ("<rss><channel><item><title>26-1234 KalshiEX LLC v. State Gaming Board</title><link>https://ecf.ca4.uscourts.gov/x</link>"
+            "<description>[Opinion filed] (doc)</description><pubDate>Wed, 23 Dec 2026 10:00:00 EST</pubDate></item></channel></rss>")
+    http = Site({"ecf.ca4.uscourts.gov/cmecf/servlet/TransportRoom": lambda: Page(feed)})
+    ccfg = {"pacer_names": ["KalshiEX"], "pacer_courts": ["ca4"], "pacer_per_run": 1}
+    st = {"queries": ["pacer:ca4"]}
+    got = radar.pacer_feeds(ccfg, st, radar.Seen([]), http, T, {})
+    assert len(got) == 1 and "(CA4)" in got[0].text and "Opinion filed" in got[0].text
+    http2 = Site({})
+    radar.pacer_feeds(dict(ccfg, pacer_courts=["cand"]), {"queries": []}, radar.Seen([]), http2, T, {})
+    assert http2.calls == ["https://ecf.cand.uscourts.gov/cgi-bin/rss_outside.pl"]   # a district court keeps its own address

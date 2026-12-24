@@ -203,10 +203,12 @@ news:
     en-US/US: ["illegal online gambling arrested", "online casino class action", "sweepstakes casino cease and desist", "offshore sportsbook indicted",
                "online casino data breach", "gaming commission fine sportsbook", "sports betting scandal charged", "prediction market cease and desist",
                "online gambling bill state ban sweepstakes", "casino streamer lawsuit", "attorney general online casino lawsuit", "tribal gaming prediction market lawsuit"]
-    en-GB/GB: ["Gambling Commission fine", "illegal gambling ring arrested", "online casino licence revoked", "betting firm fined", "gambling black market crypto", "ASA ruling gambling ad"]
+    en-GB/GB: ["Gambling Commission fine", "illegal gambling ring arrested", "online casino licence revoked", "betting firm fined", "gambling black market crypto", "ASA ruling gambling ad",
+               "Malta Gaming Authority cancels licence", "MGA enforcement notice operator"]
     en-IN/IN: ["online betting racket busted", "illegal betting app arrested", "online gaming ban India", "betting app ED attached", "online betting influencers booked"]
     en-AU/AU: ["illegal offshore gambling ACMA", "online casino AUSTRAC", "betting company fined Australia", "illegal gambling syndicate arrested Australia", "online casino influencers ACMA"]
-    en-PH/PH: ["POGO raid arrested", "illegal online gambling Philippines", "PAGCOR license revoked", "online gambling ban Philippines", "e-sabong arrested"]
+    en-PH/PH: ["POGO raid arrested", "illegal online gambling Philippines", "PAGCOR license revoked", "online gambling ban Philippines", "e-sabong arrested",
+               "PAGCOR orders operators", "PAGCOR fines operator"]
     en-NG/NG: ["betting company licence revoked Nigeria", "online betting fraud arrested Nigeria", "sports betting regulation Nigeria"]
     cs/CZ: ["nelegální sázení policie", "hazard pokuta", "online kasino podvod", "sázková kancelář obvinění"]
     sk/SK: ["nelegálne stávkovanie polícia", "hazard pokuta úrad"]
@@ -689,6 +691,10 @@ telegram_channels:
     - {name: betfuryofficial, kind: casino}
     - {name: rainbetcom, kind: casino}
     - {name: duelbits, kind: casino}
+    - {name: StakeCasino, kind: casino}   # checked 24 Dec 2026: 375K subscribers
+    - {name: winna, kind: casino}
+    - {name: thrillcom, kind: casino}
+    - {name: goatedcom, kind: casino}
 
 # ================================================================ X (Twitter)
 # Public accounts read without a login, through the page X serves for embedded timelines. X limits
@@ -740,7 +746,8 @@ courts:
   # The courts' own filing feeds, read directly (each answered from the GitHub servers on 24 Dec 2026). A case whose
   # name carries one of pacer_names raises its new complaints, orders, opinions and judgments.
   pacer_per_run: 5
-  pacer_courts: [nysd, nvd, njd, mad, cand, ilnd, dcd, azd, flsd, ded, txwd, mied, ohsd, mnd, utd]
+  pacer_courts: [nysd, nvd, njd, mad, cand, ilnd, dcd, azd, flsd, ded, txwd, mied, ohsd, mnd, utd,
+                 ca4, ca6, ca10, ca11, cadc]   # the appeals courts that publish a filing feed (the others do not)
   pacer_names: [Kalshi, KalshiEX, Polymarket, Blockratize, QCX, "Stake.us", Sweepsteaks, Easygo, Roobet, Rollbit, "BC.Game", Gamdom, Rainbet,
                 "Shuffle.com", Duelbits, "Kick Streaming", DraftKings, FanDuel, Flutter Entertainment, BetMGM, bet365, Fanatics Betting,
                 Underdog, PrizePicks, Fliff, Novig, VGW, Chumba, "High 5", Pulsz, Yellow Social, McLuck, WOW Vegas, Crown Coins,
