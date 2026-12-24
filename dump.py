@@ -25,7 +25,7 @@ t = radar.now()
 keep = {}
 for k in ("stories", "health", "relisters", "lead_log", "instant_log", "digest_slot", "digest_at", "pages_stats", "host_rest", "ai", "ai_spend",
           "old_events", "rejudge", "chainwatch", "chain_gaps", "chain_step", "trouble", "ripe_from", "ai_error", "fit_v", "cursors",
-          "ledger", "told_log", "ai_days", "ledger_v"):
+          "ledger", "told_log", "ai_days", "ledger_v", "feedback", "fb_open", "merge_asked", "tg_offset", "outbox", "score_week"):
     if k in state:
         keep[k] = state[k]
 keep["stories"] = [s for s in state.get("stories", []) if (t - radar.parse_iso(s.get("last") or s["first"])).total_seconds() < 40 * 3600]

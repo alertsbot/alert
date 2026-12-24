@@ -222,3 +222,21 @@ def test_scorecard_counts_taps_and_what_was_sent(monkeypatch):
     radar.fb_apply(st, toks[2], "old", T)
     card = radar.fb_scorecard(CFG, st, T + H)
     assert "3 leads" in card and "You rated 3" in card and "2 good (67%)" in card and "1 old news" in card
+
+
+def test_a_measurement_and_a_report_on_one_brand_name_each_other():
+    drain = {"check": "wallet", "key": "w:eth:0xabc", "text": "WALLET DRAIN: Roobet 3 (eth 0xa26148…b521) fell 72% in 24h, $450K -> $126K. https://etherscan.io/x",
+             "first": radar.iso(T - H), "last": radar.iso(T - H), "ai_score": 55, "ai_keep": "update", "sig": []}
+    routine = {"check": "chain", "key": "out:0x1", "text": "Rollbit 2 sent $300K USDT, 40% of what the wallet held (Ethereum). https://etherscan.io/y",
+               "first": radar.iso(T - H), "last": radar.iso(T - H), "ai_score": 30, "ai_keep": "report", "sig": []}
+    news = {"check": "news", "key": "n1", "text": "Roobet players report withdrawals stuck for two days · Wire · https://example.test/r", "line": "Roobet players report withdrawals stuck for two days",
+            "first": radar.iso(T), "last": radar.iso(T), "ai_score": 72, "ai_keep": "update", "sig": [], "rubric": radar.RUBRIC}
+    st = {"stories": [drain, routine, news]}
+    radar.OWN["cfg"] = CFG
+    assert radar.own_board(CFG, st, T) == 1                       # the routine payout is not a signal
+    row = radar.judge_row(1, "r00001", news, [])
+    assert "own checks: WALLET DRAIN: Roobet 3" in row and row.endswith("maybe: none")
+    assert "own checks" not in radar.judge_row(1, "r00002", dict(news, text="Rollbit adds a new slot · Wire · https://example.test/s", line=""), [])
+    assert "The radar's own check on this brand: WALLET DRAIN: Roobet 3" in radar.digest_item(CFG, news, [])
+    assert "In the news on the same brand: Roobet players report withdrawals stuck" in radar.format_urgent(CFG, drain, T)
+    radar.OWN.update(facts={}, news={})

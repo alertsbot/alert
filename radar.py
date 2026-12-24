@@ -3527,6 +3527,9 @@ def format_urgent(cfg, s, t):
         lines += [""] + [f"• {esc(d)}" for d in details[:5]]
     if s.get("why"):
         lines += ["", f"<i>Why it matters: {esc(s['why'])}</i>"]
+    note = own_note(cfg, s)
+    if note:
+        lines += ["", f"🧭 {esc(note)}"]
     if meta:
         lines += ["", f"<i>{esc(meta)}</i>"]
     if link:
@@ -5005,7 +5008,7 @@ List 3, adjacent with no gambling in it: crypto exchanges, DeFi, tokens, stablec
 Watched brands (each one is core): {brands}
 
 WHAT YOU RECEIVE
-TODAY. Then KNOWN STORIES: stories the radar already holds, one per line: id | first seen | whether the reader was told | what happened. Then numbered ITEMS. An item starts with a code in <>, then [kind of source, source], then its text. The line "maybe:" under an item lists ids of known stories that look similar. Similar is not the same: decide yourself, and look at all known stories, not only those ids.
+TODAY. Then KNOWN STORIES: stories the radar already holds, one per line: id | first seen | whether the reader was told | what happened. Then numbered ITEMS. An item starts with a code in <>, then [kind of source, source], then its text. A line "own checks:" under an item, when present, holds what this radar measured itself in the last two days about the brand the item names (a watched wallet drained, the site down, funds frozen). When the item reports that same trouble, the measurement confirms it: say so in your line, and it is a reason for nudge +5. When the item is about something else, ignore it. The line "maybe:" under an item lists ids of known stories that look similar. Similar is not the same: decide yourself, and look at all known stories, not only those ids.
 
 QUESTION 1. RELEVANCE, 0 to 3
 3 = the item is about something on list 1.
@@ -5326,7 +5329,9 @@ def judge_row(i, ref, it, maybe):
         dom = ""
     text = cut(re.sub(r"\s+", " ", URL_RE.sub("", plain(it["text"]))).strip(), 380)
     full = " (answer in full)" if it.get("full") else ""
-    return f"{i}. <{ref}> [{kind}{', ' + dom if dom else ''}]{full} {text}\n   maybe: {', '.join(maybe) if maybe else 'none'}"
+    own = OWN["facts"].get(brand_of(OWN["cfg"], it)) if OWN["facts"] and OWN.get("cfg") and it["check"] not in HARD_CHECKS else None
+    return (f"{i}. <{ref}> [{kind}{', ' + dom if dom else ''}]{full} {text}" + (f"\n   own checks: {'; '.join(own[-2:])}" if own else "")
+            + f"\n   maybe: {', '.join(maybe) if maybe else 'none'}")
 
 
 def known_line(rec, t):
@@ -5681,6 +5686,74 @@ def send_telegram(http, text, cfg=None, topic=None, silent=False, markup=None, s
         all_ok = all_ok and ok
         time.sleep(0.4)
     return all_ok
+
+
+# ---------------------------------------------------------------- one brand, several signals
+# What the radar measured itself (a watched wallet drained, a priority site down, a freeze) and what the news says
+# are put side by side per brand: the judge sees the measurement next to a report on the same brand, and each alert
+# names the other. They are never sent as two unrelated pings.
+OWN = {"facts": {}, "news": {}}  # filled once per cycle
+
+
+def brand_norm(x):
+    x = re.sub(r"\.(com|us|io|gg|bet|casino|net|co)$", "", str(x or "").strip().lower())
+    return re.sub(r"[^a-z0-9]", "", x)
+
+
+def brand_of(cfg, s):
+    """The watched brand a story is about, in one spelling, or None."""
+    k = s.get("key", "")
+    if k.startswith(("site:", "back:")):
+        return brand_norm(k.split(":")[1]) or None
+    hard = s["check"] in HARD_CHECKS
+    who = brand_norm((s.get("v") or {}).get("who"))
+    if who and len(who) >= 4 and who in OWN.get("watched", ()):
+        return who
+    text = plain(s["text"])[:300] if hard else disp(s, 300)[0] + " " + news_parts(s["text"])[0]
+    m = outlet_terms(cfg)[0].search(text)
+    if not m:
+        return None
+    if m.group(0).lower() in AMBIGUOUS_BRANDS and not hard and not CORE_RE.search(text):
+        return None  # "stake", "shuffle", "duel" are also plain words
+    b = brand_norm(m.group(0))
+    return b if b and b not in ("cryptocasino", "onlinecasino", "casino", "sportsbook", "bitcoincasino") else None
+
+
+def own_board(cfg, state, t, hours=48):
+    """Fills OWN: per brand, the radar's own measurements and its strongest news of the last two days."""
+    OWN["watched"] = {brand_norm(b) for b in cfg.get("wallet_brands", []) + (cfg.get("forum", {}) or {}).get("brands", []) + TIER1}
+    prio = {norm_domain(d if isinstance(d, str) else d.get("domain", "")) for d in cfg.get("sites", []) or []}
+    facts, news = {}, {}
+    for s in state.get("stories", []):
+        if t - parse_iso(s["last"]) > dt.timedelta(hours=hours):
+            continue
+        k, txt = s.get("key", ""), s.get("text", "")
+        if s["check"] in HARD_CHECKS:
+            odd = "PARKED" in txt or "SUSPECT WALLET MOVED" in txt or any(m in txt for m in mixers(cfg))
+            if not (k.startswith(("w:", "drain:", "fz:")) or (k.startswith("out:") and odd) or (k.startswith("site:") and k.split(":")[1] in prio)):
+                continue
+            b = brand_of(cfg, s)
+            if b:
+                facts.setdefault(b, []).append((s["last"], cut(re.sub(r"\s+", " ", URL_RE.sub("", plain(txt))).strip(), 150)))
+        elif s["check"] in NEWS_CHECKS and (s.get("ai_score") or 0) >= 55 and s.get("line") and visible(s):
+            b = brand_of(cfg, s)
+            if b:
+                news.setdefault(b, []).append((s.get("ai_score") or 0, s["line"], s["key"]))
+    OWN["facts"] = {b: [x[1] for x in sorted(set(v))[-3:]] for b, v in facts.items()}
+    OWN["news"] = {b: sorted(v, reverse=True)[:2] for b, v in news.items()}
+    return len(OWN["facts"])
+
+
+def own_note(cfg, s):
+    """The line that ties a story to the other kind of signal on the same brand, or ''."""
+    b = brand_of(cfg, s) if (OWN["facts"] or OWN["news"]) else None
+    if not b:
+        return ""
+    if s["check"] in HARD_CHECKS:
+        rel = [x for x in OWN["news"].get(b, []) if x[2] != s.get("key")]
+        return "In the news on the same brand: " + cut(rel[0][1], 140) if rel else ""
+    facts = OWN["facts"].get(b)
+    return "The radar's own check on this brand: " + "; ".join(facts[-2:]) if facts else ""
 
 
 # ---------------------------------------------------------------- the reader's verdicts
@@ -6680,8 +6753,9 @@ def digest_item(cfg, s, slugs, since=None, week=False, rank=None):
     arrow = f' <a href="{esc(link)}">↗</a>' if link else ""
     w = s.get("why")
     why = f"\n      {esc(cut(w, 110))}" if w and sc is not None and sc >= 50 else ""
+    note = own_note(cfg, s) if sc is not None and sc >= 50 else ""
     return (f"{num}{badge}{icon} <b>{esc(head)}</b>" + (" " + " ".join(tags) if tags else "")
-            + f"\n      <i>{esc(sub)}</i>{arrow}" + why)
+            + f"\n      <i>{esc(sub)}</i>{arrow}" + why + (f"\n      🧭 {esc(cut(note, 230))}" if note else ""))
 
 
 def ai_digest_summary(cfg, http, top48, week):
@@ -7367,6 +7441,8 @@ def deliver(cfg, state, http, alerts, t, dry):
         it["minor"] = classify(cfg, it) == "minor"
         it["urgent"] = not it["minor"] and is_urgent(cfg, Alert(it["level"], it["check"], it["key"], it["text"]))
         it.pop("ai_pending", None)
+    OWN["cfg"] = cfg
+    stage("own", own_board, cfg, state, t)  # what the radar measured itself, per brand, for the judge and the alerts
     if ai_on():
         stage("ledger", led_boot, state, t)
         stage("known", led_known, state, os.path.dirname(os.path.abspath(__file__)), t)
