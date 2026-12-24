@@ -793,6 +793,10 @@ def test_contract_topped_up_and_paid_out_is_not_a_drain():
              (head - 560, BANK, BOTS[2], 150_075), (head - 490, BANK, BOTS[0], 99_775)]
     got, state = drain_alerts(head, cycle, head - 900)
     assert got == [] and state["chainwatch"]["etherlink"] == head - radar.CHAIN_LAG["etherlink"]
+    # the same cycle read seven hours late (the watch had been down) is still not a drain
+    old = [(b - 18_000, s_, d_, a) for b, s_, d_, a in cycle]
+    got, _ = drain_alerts(head, old, head - 19_500)
+    assert got == []
 
 
 def test_contract_really_drained_rings_once():

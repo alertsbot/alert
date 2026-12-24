@@ -2011,7 +2011,9 @@ def funded_then_paid(http, chain, token, holder, block, head, step):
     """True when the money leaving `holder` had only just been put there: in the two hours before `block`
     it received at least 80% of what it sent. That is a pass-through contract doing its job (a treasury
     tops it up, it pays out in chunks until it is empty again), not a drain."""
-    span = min(24 * CHAIN_5MIN.get(chain, 300), 9000 - max(0, head - block))
+    span = 24 * CHAIN_5MIN.get(chain, 300)
+    if chain in CHAIN_WINDOW:  # these nodes only search their latest blocks
+        span = min(span, CHAIN_WINDOW[chain] - 200 - max(0, head - block))
     if span <= 0:
         return False
     frm = block - span
@@ -2062,6 +2064,8 @@ def check_chains(cfg, state, http, t, budget=None, base_dir="."):
     max_run = ccfg.get("max_blocks_per_run", 20000)
     day = f"{t:%Y-%m-%d}"
     stats = {}
+    if state.get("chain_step_v") != 2:  # sizes lowered by earlier rules (a slow node, a node a few blocks behind) start afresh
+        state["chain_step"], state["chain_step_v"] = {}, 2
 
     def span(chain, frm, to, step, undo, head):
         """Everything in blocks frm..to of one chain: (alerts, moves, deposits). Raises when the node fails."""
@@ -2099,7 +2103,8 @@ def check_chains(cfg, state, http, t, budget=None, base_dir="."):
                 try:
                     bal = balance_at(http, chain, l["address"], src, int(l["blockNumber"], 16), head) / 10 ** dec * px
                     share = usd / (usd + bal) if usd + bal else 0
-                    if share >= ccfg.get("share_urgent", 0.4):
+                    if share >= ccfg.get("share_urgent", 0.4) and not funded_then_paid(
+                            http, chain, l["address"], src, int(l["blockNumber"], 16), head, step):
                         extra += f" [{share:.0%} OF ITS BALANCE]"
                 except Exception:
                     pass
@@ -2238,8 +2243,9 @@ def check_chains(cfg, state, http, t, budget=None, base_dir="."):
             record_health(state, f"chain:{chain}", False, t)
         else:
             record_health(state, f"chain:{chain}", False, t)
+            # only when the node says the request was too big; a slow or busy node is not helped by more, smaller requests
             if "rate" not in msg and any(w in msg for w in ("too large", "too many", "block range", "limit", "more than", "exceed",
-                                                            "response size", "timeout", "timed out")):
+                                                            "response size")):
                 state["chain_step"][chain] = {"n": max(50, step // 2), "at": iso(t)}  # smaller requests for a day
         return out
 
