@@ -911,3 +911,121 @@ def test_digest_ranks_the_best_stories_not_the_ones_marked_urgent(monkeypatch, c
     text = radar.format_digest(CFG, state, http, T + dt.timedelta(minutes=30))
     assert text.index("Rainbet licence suspended") < text.index("Anjouan licence"), "the real story leads the digest"
     assert text.count("Anjouan licence for smallsite") <= 2, "thirty small licence notices are a line or two, not the digest"
+
+
+FG_SITEMAP = "<urlset>" + "".join(
+    f"<url><loc>https://www.fairgambling.com/{k}/{s}</loc><lastmod>{d}T04:00:00.000Z</lastmod></url>" for k, s, d in
+    [("news", "editorial-policy", "2026-12-15"), ("news", "kinguin-pulls-rainbet-gift-cards-after-guardian-test", "2026-12-22")]
+    + [("news", f"filler-story-number-{i}-about-nothing", "2026-12-10") for i in range(45)]
+    + [("news", "california-sues-to-shut-down-kalshi-s-sports-markets", "2026-12-03"),
+       ("news", "rollbit-plans-close-to-10m-payout-over-plinko-house-edge", "2026-12-01"),
+       ("guides", "check-crypto-casino-license", "2026-08-13"),
+       ("spotlight", "the-gambling-industry-is-moving-online", "2026-12-23"),
+       ("spotlight", "why-inflation-turns-everyone-into-a-gambler", "2026-08-31"),
+       ("pulse", "igaming-weekly-rollbit-s-10m-plinko-payout-cftc-backs-sports-contracts", "2026-12-07")]) + "</urlset>"
+
+
+def fg_state():
+    state = {}
+    radar.fg_index(CFG, FakeHttp({"sitemap-editorial": Resp(FG_SITEMAP)}), state, T)
+    return state
+
+
+def test_every_fairgambling_article_is_indexed_from_the_sitemap():
+    fg = fg_state()["fg_index"]
+    assert fg["recent"][0] == "The gambling industry is moving online"  # a fresh spotlight leads
+    assert fg["recent"][1].startswith("Kinguin pulls rainbet")  # then news, in the order it was published
+    assert "Rollbit plans close to 10m payout over plinko house edge" in fg["all"]
+    assert fg["all"][-1] == "Why inflation turns everyone into a gambler"  # an old spotlight goes last
+    assert not any(x.lower().startswith(("editorial", "check crypto", "igaming weekly")) for x in fg["all"])  # pages, guides, recaps
+    assert "rollbit-plans-close-to-10m-payout-over-plinko-house-edge" in fg["slugs"]
+    assert fg["fresh"] == ["The gambling industry is moving online", "Kinguin pulls rainbet gift cards after guardian test"]
+
+
+def test_sitemap_down_falls_back_to_the_news_page():
+    state = {}
+    page = '<a href="/news/kinguin-pulls-rainbet-gift-cards-after-guardian-test">x</a>'
+    radar.fg_index(CFG, FakeHttp({"sitemap-editorial": Resp("", 500), "/news": Resp(page), "/spotlight": Resp("")}), state, T)
+    assert state["fg_index"]["recent"] == ["Kinguin pulls rainbet gift cards after guardian test"] and "all" not in state["fg_index"]
+
+
+def test_an_old_story_of_ours_told_again_weeks_later_is_not_news():
+    """23 Dec 2026: a forum thread on the Rollbit Plinko payout led the digest at 89, three weeks after
+    FairGambling had published it. The AI called it new: the headline was no longer on the news page."""
+    state = fg_state()
+    it = {"check": "forum", "key": "f:1", "ai_score": 89, "ai_keep": "urgent", "urgent": True,
+          "text": "BitcoinTalk: Rollbit Plinko RTP Investigation: Close to $10M in Compensation Planned https://bitcointalk.org/x",
+          "facts": {"event": "operator_fault", "subject": "big_brand", "scale": "major", "novelty": "new"}}
+    radar.apply_caps(CFG, [it], state)
+    assert it["ai_score"] == 30 and it["ai_keep"] == "report" and not it["urgent"] and it["fg_dup"].startswith("Rollbit plans")
+    assert "Rollbit plans close to 10m payout over plinko house edge" in radar.fg_related(
+        state, ["Rollbit to refund players after Plinko error"])  # and the AI is shown our old headline
+
+
+def test_an_old_headline_of_ours_does_not_bury_new_news_with_the_same_words():
+    """California sued Kalshi (our story, weeks old). The CFTC suing California later is a new event."""
+    state = fg_state()
+    new = {"check": "news", "key": "n:1", "ai_score": 73, "ai_keep": "update", "urgent": False,
+           "text": "CFTC Sues California Over Attempt to Block Kalshi Sports Markets - TokenPost https://tokenpost.com/x",
+           "facts": {"event": "lawsuit", "subject": "prediction_market", "scale": "normal", "novelty": "new"}}
+    radar.apply_caps(CFG, [new], state)
+    assert new["ai_score"] == 73 and "fg_dup" not in new
+    late = dict(new, text="California sues Kalshi to shut down its sports markets - Example https://example.com/x",
+                facts=dict(new["facts"], novelty="repeat", fg_covered=True))
+    radar.apply_caps(CFG, [late], state)  # the AI saw the same event as ours: a late re-report
+    assert late["ai_score"] == 30 and late["fg_dup"].startswith("California sues")
+
+
+def test_a_crypto_exchange_hack_is_not_an_online_casino_story():
+    """24 Dec 2026: sixteen reports on the Paribu exchange hack scored 42, one was filed under
+    "online gambling operator" and scored 87."""
+    d = {"event": "money_lost", "subject": "known_online", "scale": "major", "novelty": "follow_up",
+         "story": "paribu exchange hack", "line": "Paribu to cover all losses after its hot wallet incident"}
+    it = {"check": "news", "key": "n:2", "text": "Crypto Exchange Paribu Aims to Cover All Losses After Hot Wallet Security Incident"
+                                                 " - Crowdfund Insider https://example.com/p"}
+    radar.subject_guard(CFG, it, d)
+    assert d["subject"] == "crypto_other" and 55 <= radar.fact_score(d) <= 65
+    assert radar.fact_score(dict(d, novelty="new", origin="official_document")) <= 65  # never a lead
+    casino = {"event": "money_lost", "subject": "known_online", "scale": "major", "novelty": "new", "story": "dope casino hack",
+              "line": "Nine crypto casinos offline as $5.3M bankroll is drained"}
+    radar.subject_guard(CFG, {"check": "news", "key": "n:3", "text": casino["line"] + " - Example https://example.com/c"}, casino)
+    assert casino["subject"] == "known_online" and radar.fact_score(casino) >= 85
+    brand = {"event": "money_lost", "subject": "known_online", "scale": "normal", "novelty": "new", "story": "duelbits wallet hack",
+             "line": "Duelbits hot wallet drained of $7M"}
+    radar.subject_guard(CFG, {"check": "news", "key": "n:4", "text": brand["line"] + " - Example https://example.com/d"}, brand)
+    assert brand["subject"] == "known_online"  # a watched brand needs no gambling word next to it
+
+
+def test_one_event_gets_one_subject():
+    state = {"stories": [{"check": "news", "first": radar.iso(T), "last": radar.iso(T), "text": "x",
+                          "facts": {"story": "paribu exchange hack", "subject": "crypto_other"}} for _ in range(3)]}
+    stray = {"check": "news", "key": "n:5", "text": "Paribu betting on a quick recovery after the hack - Example https://example.com/q",
+             "ai_score": 87, "facts": {"event": "money_lost", "subject": "known_online", "scale": "major", "novelty": "follow_up",
+                                       "story": "paribu exchange hack"}}
+    other = {"check": "news", "key": "n:6", "text": "Casino hacked", "ai_score": 87,
+             "facts": {"event": "money_lost", "subject": "known_online", "scale": "major", "novelty": "new", "story": "dope casino hack"}}
+    radar.settle_subjects(state, [stray, other], T)
+    assert stray["facts"]["subject"] == "crypto_other" and stray["ai_score"] <= 65
+    assert other["facts"]["subject"] == "known_online" and other["ai_score"] == 87
+
+
+def test_a_site_that_flaps_with_the_same_notice_is_told_once(monkeypatch):
+    """vismund.casino showed "Withdrawals are temporarily paused", came back, showed it again a day later:
+    two BREAKING alerts for one fact."""
+    notice = ("notice", 'page says: "Withdrawals are temporarily paused"')
+    state = {"sites": {"flap.casino": {"s": "up", "n": 5, "r": "up", "w": "", "at": radar.iso(T)}}}
+    seq = iter([notice, notice, ("up", ""), ("up", ""), notice, notice, ("up", ""), ("up", ""), ("down", "timeout"), ("down", "timeout")])
+    monkeypatch.setattr(radar, "classify_site", lambda http, d: next(seq))
+    cfg, told = dict(CFG, sites=["flap.casino"]), []
+    for i in range(10):
+        told += [a.text for a in radar.check_sites(cfg, state, FakeHttp({}), T + dt.timedelta(hours=6 * i)) if a.key.startswith("site:")]
+    assert len([x for x in told if "notice" in x]) == 1 and len([x for x in told if "down" in x]) == 1
+
+
+def test_a_routine_wallet_transfer_is_never_a_lead():
+    big = {"check": "chain", "key": "out:0xabc:0x1", "ai_score": 100, "ai_keep": "urgent", "urgent": True,
+           "text": "OUTFLOW: Duel.com sent $600,000 USDC on eth. https://etherscan.io/tx/0xabc"}
+    parked = dict(big, key="out:0xdef:0x1", text="OUTFLOW: Duel.com sent $600,000 USDC to a new wallet [PARKED] on eth. https://etherscan.io/tx/0xdef")
+    radar.apply_caps(CFG, [big, parked], {})
+    assert big["ai_score"] == 65 and big["ai_keep"] == "update" and not big["urgent"]
+    assert parked["ai_score"] == 100 and parked["ai_keep"] == "urgent"

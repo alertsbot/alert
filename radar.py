@@ -912,7 +912,11 @@ def check_sites(cfg, state, http, t, budget=None):
             suspects.add(d)  # recheck next run before alerting
         if bad and rec["n"] >= 2 and rec["r"] == "up":
             rec["r"] = status
-            went_bad.append((d, status, why))
+            told = rec.get("told") or {}
+            again = told.get("s") == status and told.get("w") == why and t - parse_iso(told["at"]) < dt.timedelta(days=7)
+            if not again:  # a site that drops in and out with the same notice is one alert a week, not one a day
+                went_bad.append((d, status, why))
+                rec["told"] = {"s": status, "w": why, "at": iso(t)}
         elif status == "up" and rec["r"] != "up" and rec["n"] >= 2:
             rec["r"] = "up"
             came_back.append(d)
@@ -3128,13 +3132,38 @@ def same_headline(a, b):
     return len(common) >= 4 or len(common) / max(1, min(len(a), len(b))) >= 0.6
 
 
-def on_fairgambling(state, text):
-    """The FairGambling headline this item repeats, if any (our own recent headlines, from the site)."""
+def fg_match(state, text):
+    """(headline, shared key words, fresh) of the FairGambling headline this text repeats, or None.
+    Our newest headlines are tried first."""
     a = head_stems(text)
-    for title in ((state or {}).get("fg_index", {}) or {}).get("recent") or []:
-        if same_headline(a, head_stems(title)):
-            return title
+    fg = (state or {}).get("fg_index", {}) or {}
+    fresh = set(fg["fresh"]) if "all" in fg and "fresh" in fg else None  # no sitemap: only the news page, all of it fresh
+    for title in fg.get("all") or fg.get("recent") or []:
+        b = head_stems(title)
+        if same_headline(a, b):
+            return title, (a & b) - GENERIC_STEMS, fresh is None or title in fresh
     return None
+
+
+def on_fairgambling(state, text):
+    """The FairGambling headline this item repeats, if any (our own headlines, from the site)."""
+    m = fg_match(state, text)
+    return m[0] if m else None
+
+
+def fg_related(state, texts, skip=40, limit=12):
+    """Older FairGambling headlines that share two naming words with one of these texts: shown to the AI
+    next to the newest ones, so that it can tell a late re-report of an old story of ours from news."""
+    fg = (state or {}).get("fg_index", {}) or {}
+    stems = [head_stems(x) - GENERIC_STEMS for x in texts if x]
+    out = []
+    for title in (fg.get("all") or [])[skip:]:
+        b = head_stems(title) - GENERIC_STEMS
+        if any(len(a & b) >= 2 for a in stems):
+            out.append(title)
+            if len(out) >= limit:
+                break
+    return out
 
 
 def event_twin(stories, it, t, days=10):
@@ -3889,7 +3918,7 @@ FACT_PROPS = {
                                          "market_exit", "lawsuit", "exposé", "business", "law_policy", "big_win",
                                          "data", "complaint", "other"]},
     "subject": {"type": "string", "enum": ["big_brand", "prediction_market", "known_online", "online_general",
-                                           "sports_or_landbased", "not_gambling"]},
+                                           "sports_or_landbased", "crypto_other", "not_gambling"]},
     "scale": {"type": "string", "enum": ["major", "normal", "minor"]},
     "novelty": {"type": "string", "enum": ["new", "follow_up", "repeat"]},
     "story": {"type": "string"},
@@ -3901,13 +3930,13 @@ FACT_BASE = {"money_lost": 82, "criminal": 75, "probe_opened": 65, "operator_fau
              "market_exit": 62, "lawsuit": 58, "exposé": 55, "business": 45, "law_policy": 42, "big_win": 40,
              "data": 25, "complaint": 20, "other": 20}
 FACT_SUBJ = {"big_brand": 15, "prediction_market": 10, "known_online": 0, "online_general": -25,
-             "sports_or_landbased": -35, "not_gambling": -45}
+             "sports_or_landbased": -35, "crypto_other": -25, "not_gambling": -45}
 FACT_SCALE = {"major": 5, "normal": 0, "minor": -10}
 FACT_NEW = {"new": 5, "follow_up": 0, "repeat": -40}
 FACTS_GUIDE = """Do not invent a score. Answer these fixed questions for each item; the score is computed from your answers, so answer them the same way every time for the same kind of story.
 - event: money_lost (hack, drain, exit scam, insolvency, casino-wide frozen withdrawals) | criminal (arrest, detention, raid, charges, conviction, sentence) | probe_opened (police, prosecutor or regulator opens or reopens an investigation, no arrests yet) | operator_fault (operator admits or is shown to have rigged odds, wrong RTP, biased game; refunds or payouts for it) | regulator_action (block, ban, fine, licence suspended or revoked) | market_exit (a brand leaves or stops serving a country or state) | lawsuit (civil suit, state or attorney general sues, or a company sues a regulator) | exposé (media, leak or data reveals hidden owners, deposits or wrongdoing) | business (sponsorship, partnership, funding, acquisition, launch, hiring) | law_policy (new law, bill, tax, rule proposal, policy debate) | big_win | data (statistics, reports, market figures) | complaint (players or forum users say a casino won't pay or is a scam) | other
-- subject: big_brand (the brand itself, its owners or staff: Stake, Stake.us, Easygo, Roobet, Shuffle, Rainbet, Rollbit, BC.Game, Gamdom, Duel, Duelbits, MetaWin, Yeet, Kick, Goated, Thrill, Gamba, 500 Casino, 1xBet, Cloudbet, BetFury, Bitcasino, Sportsbet.io, Winna, Razed, Thunderpick) | prediction_market (Polymarket, Kalshi or prediction markets in general) | known_online (another named online or crypto casino or sportsbook; also agents, affiliates or promoters of a big brand, when the brand itself is not the one acting or being targeted) | online_general (online or crypto gambling with no named brand, including police raids on unnamed illegal betting networks, sites or promoters) | sports_or_landbased (match fixing, football or sports betting scandals, land-based casinos, slot halls, local betting rings with no online brand) | not_gambling
-- Borderline cases, answer them this way every time: any named casino, sportsbook, betting or lottery site that operates online is known_online, never not_gambling. not_gambling only when nothing in the item involves gambling, betting or prediction markets. Police, prosecutors or courts acting against a person or company is criminal, never other. A government or regulator blocking, banning, fining or licensing is regulator_action, never business. Use other only when no category fits at all.
+- subject: big_brand (the brand itself, its owners or staff: Stake, Stake.us, Easygo, Roobet, Shuffle, Rainbet, Rollbit, BC.Game, Gamdom, Duel, Duelbits, MetaWin, Yeet, Kick, Goated, Thrill, Gamba, 500 Casino, 1xBet, Cloudbet, BetFury, Bitcasino, Sportsbet.io, Winna, Razed, Thunderpick) | prediction_market (Polymarket, Kalshi or prediction markets in general) | known_online (another named online or crypto casino or sportsbook; also agents, affiliates or promoters of a big brand, when the brand itself is not the one acting or being targeted) | online_general (online or crypto gambling with no named brand, including police raids on unnamed illegal betting networks, sites or promoters) | sports_or_landbased (match fixing, football or sports betting scandals, land-based casinos, slot halls, local betting rings with no online brand) | crypto_other (a crypto exchange, wallet, bridge, lending or DeFi platform, token or NFT project where nobody gambles or bets: an exchange hack, a token collapse, a frozen stablecoin) | not_gambling
+- Borderline cases, answer them this way every time: any named casino, sportsbook, betting or lottery site that operates online is known_online, never not_gambling. A crypto exchange, wallet or DeFi platform is crypto_other, never known_online: known_online is only for sites where people gamble or bet. not_gambling only when nothing in the item involves gambling, betting, prediction markets or crypto. Police, prosecutors or courts acting against a person or company is criminal, never other. A government or regulator blocking, banning, fining or licensing is regulator_action, never business. Use other only when no category fits at all.
 - scale: major only for losses or deposits of $10M or more, 50 or more people arrested, or a whole country losing access to a big brand; minor for a single small case, small sums or a local matter; otherwise normal
 - novelty: new (first report of this event) | follow_up (a real new step in a known story: charges after arrests, a verdict, a reopened case) | repeat (another outlet re-reporting an event already in the list or already known, with no new fact)
 - An explainer, opinion, "what it means" or reaction article about an event that is already known adds no new fact: it is repeat, whoever publishes it and however big the brand. So is a small site rewriting a story days later.
@@ -3926,11 +3955,59 @@ def fact_score(d, on_fg=False):
     if nv != "repeat":
         lift = FACT_ORIGIN.get(d.get("origin"), 0)
         sc = sc + lift if sc >= 85 else min(sc + lift, 84)  # the lift ranks a lead higher, it never makes one BREAKING
+    if sj == "crypto_other":
+        sc = min(sc, 65)  # crypto news with no gambling in it is background: listed, never a lead
     if d.get("fg_covered") and nv != "follow_up":
         on_fg, nv = True, "repeat"
     if on_fg:
         sc = min(sc, 15) if nv == "repeat" else (sc - 5 if nv == "follow_up" else sc - 10)
     return max(0, min(100, sc))
+
+
+GAMBLE_WORDS = re.compile(r"casino|gambl|betting|bet\b|\bbet|bettor|sportsbook|bookmaker|bookie|wager|lotter|lotto|poker|\bslots?\b|jackpot|"
+                          r"roulette|blackjack|baccarat|prediction market|gaming|sweepstake|raffle|bingo|plinko|\bodds\b|punter|tipster|"
+                          r"match.fixing|\bdice\b|\bcrash game|house edge|\brtp\b|judol|togel|bahis|apuesta|aposta|\bjogo|pari\b|wett|scommess|"
+                          r"licen[cs]e|streamer|\bkick\b", re.I)
+CRYPTO_FIRM = re.compile(r"\b(crypto|bitcoin|digital asset)s? (exchange|platform|lender|bridge|wallet|firm|trading)|\bexchange\b|"
+                         r"hot wallet|cold wallet|\bdefi\b|\bbridge\b|protocol|stablecoin|\btoken\b|\bnft\b|\bdex\b|\bcex\b|lending|liquidity pool", re.I)
+
+
+def subject_guard(cfg, it, d):
+    """The AI now and then files a crypto exchange hack under "online gambling operator" (24 Dec 2026: one of
+    seventeen reports on an exchange hack scored 87, the other sixteen 42). A news item about a crypto firm
+    only counts as an online gambling operator when its own words mention gambling or a watched brand."""
+    if d.get("subject") not in ("known_online", "online_general") or it["check"] not in ("news", "outlets", "telegram", "x", "forum"):
+        return
+    text = plain(it["text"])
+    if NON_LATIN.search(text) and not d.get("line"):
+        return  # nothing in English to read: the AI's answer stands
+    words = " ".join(str(x or "") for x in (text, d.get("line"), d.get("summary"), d.get("story")))
+    b = outlet_terms(cfg)[0].search(words)
+    if GAMBLE_WORDS.search(words) or (b and b.group(0).lower() not in AMBIGUOUS_BRANDS) or not CRYPTO_FIRM.search(words):
+        return
+    d["subject"] = "crypto_other"
+
+
+OFF_TOPIC = ("crypto_other", "not_gambling")
+
+
+def settle_subjects(state, items, t, days=10):
+    """One event, one subject. When most reports of an event were judged crypto or off-topic news, a stray
+    report of the same event that was judged a gambling operator is scored like the others."""
+    known = [(g["story"], g.get("subject")) for s in (state or {}).get("stories", [])[-4000:]
+             for g in [s.get("facts") or {}] if g.get("story") and g.get("subject") and t - parse_iso(s["first"]) < dt.timedelta(days=days)]
+    known += [(f["story"], f.get("subject")) for it in items for f in [it.get("facts") or {}] if f.get("story") and f.get("subject")]
+    for it in items:
+        f = it.get("facts") or {}
+        if f.get("subject") not in ("known_online", "online_general") or not f.get("story"):
+            continue
+        votes = [sj for name, sj in known if same_event(f["story"], name)]
+        off = [sj for sj in votes if sj in OFF_TOPIC]
+        if len(off) >= 2 and len(off) > len(votes) - len(off):
+            f["subject"] = max(set(off), key=off.count)
+            fs = fact_score(f)
+            if fs is not None and it.get("ai_score") is not None:
+                it["ai_score"] = min(it["ai_score"], fs)
 
 
 STORY_STOP = {"the", "and", "over", "for", "with", "court", "police", "new", "case"}
@@ -4050,7 +4127,7 @@ def ai_call_text(http, key, acfg, system, user, max_tokens=600):
     return "".join(c.get("text", "") for c in r.json().get("content", []) if c.get("type") == "text").strip()
 
 
-RUBRIC = "5"  # bump when the scoring rules change: stories from the last week are re-scored before the next digest
+RUBRIC = "6"  # bump when the scoring rules change: stories from the last week are re-scored before the next digest
 COMPLAINT_RE = re.compile(r"won'?t (pay|release)|refus\w* (to )?(pay|release)|not paying|withdraw\w* (delay|stuck|pending|blocked|refused)|"
                           r"(closed|locked|frozen|blocked) (my |their )?account|kyc|confiscat|complain|scam thread|bitcointalk", re.I)
 BIG_COMPLAINT_RE = re.compile(r"\$\s?\d+(\.\d+)?\s?(m|million|b|billion)\b|all (users|players|withdrawals)|"
@@ -4152,7 +4229,11 @@ def ai_review(cfg, http, items, state=None):
             + "\n\nEvents already reported in the last 14 days (story words: headline). An item about one of these is novelty repeat "
               "with the same story words, unless it adds a real new step (then follow_up):\n" + ("\n".join(known_ev) or "- none")
             + "\n\nNew items:\n")
-    fg_recent = "\n".join("- " + x for x in ((state or {}).get("fg_index", {}).get("recent") or [])[:40]) or "- (not loaded yet)"
+    fg_new = ((state or {}).get("fg_index", {}).get("recent") or [])[:40]
+    fg_old = fg_related(state, [plain(it["text"]) for it in batch]) if fg_new else []
+    fg_recent = "\n".join("- " + x for x in fg_new) or "- (not loaded yet)"
+    if fg_old:
+        fg_recent += "\nOlder FairGambling headlines on the same subjects as the new items:\n" + "\n".join("- " + x for x in fg_old)
     system = AI_SYSTEM.replace("{facts}", FACTS_GUIDE).format(brands=brands, fg_recent=fg_recent)
     # Small batches through a tool with a schema: the answer is always valid JSON and never cut off
     # mid-way (the old single 80-item call ran out of tokens and failed with JSONDecodeError).
@@ -4244,10 +4325,13 @@ def ai_review(cfg, http, items, state=None):
             it["summary"] = cut(str(d["summary"]), 300)
         if isinstance(d.get("details"), list):
             it["details"] = [cut(str(v), 160) for v in d["details"][:4] if v and not NON_LATIN.search(str(v))]
+        subject_guard(cfg, it, d)
         fs = fact_score(d)
         if fs is not None:
             it["ai_score"] = fs
             it["facts"] = {k: d.get(k) for k in ("event", "subject", "scale", "novelty", "story", "origin")}
+            if d.get("fg_covered"):
+                it["facts"]["fg_covered"] = True
         else:
             try:
                 it["ai_score"] = max(0, min(100, int(d.get("score") or 0)))
@@ -4751,15 +4835,24 @@ def fg_mark(state, it):
     listed low and never rings: the AI calls late re-reports a new step too often to be trusted alone."""
     if it["check"] not in ("news", "outlets", "telegram", "x", "forum"):
         return None
-    ours = on_fairgambling(state, it["text"]) or (it.get("line") and on_fairgambling(state, it["line"]))
-    if not ours:
+    m = fg_match(state, it["text"]) or (it.get("line") and fg_match(state, it["line"]))
+    if not m:
         it.pop("fg_dup", None)
         return None
-    follow = (it.get("facts") or {}).get("novelty") == "follow_up"
+    ours, shared, fresh = m
+    f = it.get("facts") or {}
+    follow = f.get("novelty") == "follow_up"
     mine = head_stems(it["text"]) | (head_stems(it["line"]) if it.get("line") else set())
     if follow and (mine & STEP_STEMS) - head_stems(ours):
         it.pop("fg_dup", None)
         return None
+    if not fresh:
+        # An older headline of ours has had weeks for unrelated news to share its words (California sued
+        # Kalshi, later the CFTC sued California). It only counts when the AI, which is shown that headline,
+        # saw the same event too, or the two share a figure on top of four naming words ("10m", "400k").
+        if not f.get("fg_covered") and not (len(shared) >= 4 and any(ch.isdigit() for w in shared for ch in w)):
+            it.pop("fg_dup", None)
+            return None
     it["fg_dup"] = ours
     return 55 if follow else 30
 
@@ -4808,9 +4901,18 @@ def apply_caps(cfg, items, state=None):
                 it["ai_score"] = sc = min(sc, ncfg.get("low_trust_max_score", 65))
                 it["urgent"] = False
         if it.get("key", "").startswith(("out:", "w:")):
+            # A casino wallet paying out is its daily business. Only money that was parked, sent to a mixer
+            # or moved by a suspect wallet says something on its own; the rest is background whatever its size
+            # (the AI scored a routine $600K transfer 100: "money lost at a big brand").
             usd = sent_usd(it["text"])
+            odd = "PARKED" in it["text"] or "SUSPECT WALLET MOVED" in it["text"] or any(m in it["text"] for m in mixers(cfg))
             if it["key"].startswith("w:") or (usd is not None and usd < (cfg.get("digest", {}) or {}).get("onchain_instant_min_usd", 500000)):
                 it["ai_score"] = min(sc, 55)
+            elif not odd:
+                it["ai_score"] = min(sc, 65)
+                it["urgent"] = False
+                if it.get("ai_keep") == "urgent":
+                    it["ai_keep"] = "update"
 
 
 def instant_worthy(cfg, s):
@@ -4880,25 +4982,62 @@ def digest_due(cfg, state, t):
     return None
 
 
+FG_KINDS = ("news", "spotlight", "investigations")
+FG_PAGE_SLUGS = {"editorial-policy", "about-us", "authors", "contact", "privacy-policy", "terms"}
+
+
+def fg_titles(xml, t):
+    """Every article in FairGambling's own sitemap as (kind, slug, last change), newest first. News stands in
+    the sitemap in the order it was published; the few spotlights and investigations are placed by their date."""
+    news, other = [], []
+    for block in re.findall(r"<url>(.*?)</url>", xml, re.S):
+        m = re.search(r"<loc>\s*https?://(?:www\.)?fairgambling\.com/([a-z]+)/([a-z0-9-]{8,})\s*</loc>", block)
+        if not m or m.group(1) not in FG_KINDS or m.group(2) in FG_PAGE_SLUGS or m.group(2).count("-") < 2:
+            continue
+        lm = re.search(r"<lastmod>([^<]+)</lastmod>", block)
+        (news if m.group(1) == "news" else other).append((m.group(1), m.group(2), lm.group(1)[:10] if lm else ""))
+    fresh = (t - dt.timedelta(days=45)).date().isoformat()
+    other.sort(key=lambda x: x[2], reverse=True)
+    return [x for x in other if x[2] >= fresh] + news + [x for x in other if x[2] < fresh]
+
+
 def fg_index(cfg, http, state, t):
-    """Slugs of FairGambling's own articles (news + spotlights), refreshed every 3 hours."""
+    """FairGambling's own articles, refreshed every 3 hours: all of them from the site's sitemap (the news
+    page alone only lists the latest dozen, so a story of three weeks ago looked new: 23 Dec 2026, a forum
+    thread on the Rollbit Plinko payout). "recent" is the newest 60 headlines, "all" every headline, "fresh"
+    the ones of the last ten days: the stories other outlets are still catching up on."""
     st = state.setdefault("fg_index", {})
-    if st.get("at") and t - parse_iso(st["at"]) < dt.timedelta(hours=3):
+    if st.get("at") and st.get("v") == 2 and t - parse_iso(st["at"]) < dt.timedelta(hours=3):
         return st.get("slugs", [])
+    dcfg = cfg.get("digest", {}) or {}
     slugs = set(st.get("slugs", []))
-    recent = []
-    for url in (cfg.get("digest", {}) or {}).get("fg_pages", ["https://www.fairgambling.com/news",
-                                                             "https://www.fairgambling.com/spotlight"]):
-        try:
-            txt = http.get(url).text
-            found = re.findall(r'href="(?:https://www\.fairgambling\.com)?/(?:news|spotlight)/([a-z0-9-]{8,})"', txt)
-            slugs |= set(found)
-            recent += [f.replace("-", " ").capitalize() for f in dict.fromkeys(found) if not f.startswith("authors")]
-        except Exception:
-            pass
+    titles = []
+    try:
+        found = fg_titles(http.get(dcfg.get("fg_sitemap", "https://www.fairgambling.com/sitemap-editorial.xml")).text, t)
+        slugs |= {x[1] for x in found}
+        titles = [x[1].replace("-", " ").capitalize() for x in found]
+        since = (t - dt.timedelta(days=10)).date().isoformat()
+        fresh = [x[1].replace("-", " ").capitalize() for x in found[:30] if x[2] >= since]
+    except Exception:
+        pass
+    if len(titles) < 20:  # no sitemap: the listing pages, as before
+        titles = []
+        for url in dcfg.get("fg_pages", ["https://www.fairgambling.com/news", "https://www.fairgambling.com/spotlight"]):
+            try:
+                txt = http.get(url).text
+                found = re.findall(r'href="(?:https://www\.fairgambling\.com)?/(?:news|spotlight)/([a-z0-9-]{8,})"', txt)
+                slugs |= set(found)
+                titles += [f.replace("-", " ").capitalize() for f in dict.fromkeys(found) if not f.startswith("authors")]
+            except Exception:
+                pass
     st["slugs"], st["at"] = sorted(slugs)[-2000:], iso(t)
-    if recent:
-        st["recent"] = list(dict.fromkeys(recent))[:60]
+    if titles:
+        titles = list(dict.fromkeys(titles))
+        st["recent"] = titles[:60]
+        if len(titles) >= 20:
+            st["all"], st["fresh"], st["v"] = titles[:500], fresh, 2
+        else:
+            st.pop("all", None), st.pop("fresh", None)
     return st["slugs"]
 
 
@@ -5056,7 +5195,7 @@ Judge each story on its own, by what happened, not by how dramatic the headline 
 
 Answer guides from stories we know: "$5.3M drained from nine crypto casinos" money_lost/known_online/normal; "Czech police charge 15 over Betfin" criminal/known_online; "Turkey detains Polymarket promoters" criminal/prediction_market/normal; "soldier convicted over Polymarket Maduro bets" criminal/prediction_market; "Stake says Limbo paid below advertised RTP" operator_fault/big_brand; "Swedish prosecutor opens Rainbet case" probe_opened/big_brand; "Rainbet faces scrutiny over billions in deposits and a hidden owner" exposé/big_brand/major; "Utah sues Stake.us" lawsuit/big_brand; "Australia moves to block Duel" regulator_action/big_brand; "Stake scales back US operations" market_exit/big_brand; "Gamdom AC Milan deal" business/big_brand; "Kalshi funding round" business/prediction_market; "Turkish police detain football official over illegal betting" criminal/sports_or_landbased; "forum users say BC.Game won't release funds" complaint/big_brand; "crypto hack statistics" data/not_gambling.
 - A story marked [ALREADY ON FAIRGAMBLING] is a repeat unless the item shows a real new step.
-- If the item has no clear link to gambling, casinos, betting or prediction markets (a general bitcoin theft case, a crypto market story), subject is not_gambling.
+- If the item has no clear link to gambling, casinos, betting or prediction markets (a general bitcoin theft case, a crypto market story), subject is crypto_other when it is about crypto and not_gambling otherwise.
 - If two candidates are the same story (same event, different outlets or days), give the less informative one "same_as" with the id of the better one.
 - Items marked [SCORED n: keep] were scored in an earlier digest. Do not change them; they are listed so new items stay consistent with them and so you can mark a new item as same_as one of them. A new item about the same event as a scored one gets novelty repeat (or follow_up if it adds a real new step) and the same story words.
 - "why": at most 12 words, plain English, no em dashes. Say why the story matters to a reader. Never mention anchors, scores or this scoring.
@@ -5484,6 +5623,7 @@ def deliver(cfg, state, http, alerts, t, dry):
         for it in batch:  # the judging step itself broke: everything it should have judged waits for the next cycle
             if not it.get("ai_keep") and not it.get("minor") and it["check"] not in HARD_CHECKS:
                 it["ai_pending"] = it.get("ai_pending", 0) + 1
+    stage("subjects", settle_subjects, state, batch, t)  # one event, one subject: a stray "gambling operator" verdict on crypto news
     stage("caps", apply_caps, cfg, batch, state)
     if ai_on():
         stage("dates", check_dates, cfg, http, batch, t, state)
