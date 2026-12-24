@@ -355,6 +355,264 @@ news:
                  "streamer casino sponsorship lawsuit", "Kick streamer gambling arrested", "casino influencer arrested", "celebrity buys online casino",
                  "online casino acquisition crypto", "crypto casino licence granted", "crypto casino exits market", "online casino blocks country players"]}
 
+  # Names searched in the English editions with each edition's trouble words (never on their own: their daily
+  # promotion and sports coverage is noise): sportsbooks and listed groups, grey-market giants, sweepstakes
+  # casinos and the smaller prediction markets.
+  extra_brands: [DraftKings, FanDuel, Flutter, bet365, Entain, BetMGM, Caesars Sportsbook, Fanatics Sportsbook, Betway, Super Group, Betsson,
+                 Evoke, Unibet, FDJ United, Betano, Superbet, Sportradar, Genius Sports, Evolution Gaming, Pragmatic Play, Playtech,
+                 Pin-Up, Parimatch, Fonbet, Winline, Dafabet, SBOBET, Fun88, BK8, 188Bet, Pinnacle,
+                 Chumba, LuckyLand, Pulsz, High 5 Casino, McLuck, WOW Vegas, Fortune Coins, Crown Coins, Hello Millions, RealPrize, Fliff,
+                 Sportzino, Novig, ProphetX, PredictIt, ForecastEx, Railbird, Opinion Labs, Manifold Markets]
+  # Native-language searches for what the arrest-worded ones miss: the bare local words for online gambling, licences and
+  # fines, prediction markets, hacks and leaks (added 24 Dec 2026; one search each per edition, in the same rotation).
+  more_queries_native:
+    ar/AE:
+    - '"القمار الإلكتروني" OR المراهنات OR "مراهنات إلكترونية" OR كازينو OR "ألعاب القمار" OR "مواقع المراهنات"'
+    - (ترخيص OR رخصة OR "الهيئة العامة لتنظيم الألعاب التجارية" OR حجب) (المراهنات OR القمار OR اليانصيب)
+    - (اختراق OR "تسريب بيانات") (مراهنات OR كازينو)
+    - '"أسواق التنبؤ" OR "سوق التنبؤات" OR بوليماركت'
+    cs/CZ:
+    - hazard OR "online kasino" OR sázky OR "sázková kancelář" OR kurzové
+    - (licence OR pokuta OR "blokace webů") (hazard OR "Ministerstvo financí")
+    - ("únik dat" OR "hackerský útok") (sázková OR kasino OR Sazka)
+    - '"predikční trh" OR "predikční trhy"'
+    da/DK:
+    - onlinekasino OR spiludbyder OR betting OR pengespil OR onlinecasino
+    - (tilladelse OR bøde OR påbud OR blokering) (Spillemyndigheden OR spiludbyder)
+    - (hackerangreb OR datalæk) (casino OR spil)
+    - '"ulovligt spil" OR matchfixing'
+    - forudsigelsesmarked OR forudsigelsesmarkeder
+    de/AT:
+    - Online-Casino OR Glücksspiel OR Sportwetten OR Wettanbieter OR Online-Glücksspiel
+    - (Glücksspiellizenz OR Erlaubnis OR Untersagung OR Bußgeld OR Sperrliste OR "Netzsperre") (Glücksspiel OR Sportwetten)
+    - (Hackerangriff OR Datenleck OR Cyberangriff) (Casino OR Wettanbieter OR Lotto)
+    - ("illegales Glücksspiel" OR "illegale Sportwetten" OR Wettbetrug) (Razzia OR Festnahmen OR Anklage)
+    - Prognosemarkt OR Prognosemärkte OR Vorhersagemarkt OR Wettmärkte
+    - '"Online-Casino" Rückzahlung OR Spielerklage OR "Verluste zurück" OR BGH OR EuGH'
+    de/DE:
+    - Online-Casino OR Glücksspiel OR Sportwetten OR Wettanbieter OR Online-Glücksspiel
+    - (Glücksspiellizenz OR Erlaubnis OR Untersagung OR Bußgeld OR Sperrliste OR "Netzsperre") (Glücksspiel OR Sportwetten)
+    - (Hackerangriff OR Datenleck OR Cyberangriff) (Casino OR Wettanbieter OR Lotto)
+    - ("illegales Glücksspiel" OR "illegale Sportwetten" OR Wettbetrug) (Razzia OR Festnahmen OR Anklage)
+    - Prognosemarkt OR Prognosemärkte OR Vorhersagemarkt OR Wettmärkte
+    - '"Online-Casino" Rückzahlung OR Spielerklage OR "Verluste zurück" OR BGH OR EuGH'
+    el/GR:
+    - στοίχημα OR τζόγος OR "διαδικτυακό καζίνο" OR "τυχερά παίγνια"
+    - (άδεια OR πρόστιμο OR blacklist) (ΕΕΕΠ OR "τυχερών παιγνίων")
+    - '"παράνομο στοίχημα" OR "παράνομος τζόγος" OR "στημένα"'
+    en-AU/AU:
+    - '"online casino" OR "crypto casino" OR sportsbook OR "sports betting" OR "online gambling" OR iGaming OR "betting app"'
+    - ("gambling licence" OR "gaming license" OR "licence revoked" OR "licence suspended" OR "regulator fines" OR "cease and desist") (casino OR betting OR sportsbook)
+    - (casino OR sportsbook OR lottery OR betting) (ransomware OR cyberattack OR "data breach" OR hacked OR exploit OR drained)
+    - '"illegal gambling" OR "unlicensed casino" OR "betting ring" OR "match-fixing" OR "gambling syndicate"'
+    en-CA/CA:
+    - '"online casino" OR "crypto casino" OR sportsbook OR "sports betting" OR "online gambling" OR iGaming OR "betting app"'
+    - ("gambling licence" OR "gaming license" OR "licence revoked" OR "licence suspended" OR "regulator fines" OR "cease and desist") (casino OR betting OR sportsbook)
+    - (casino OR sportsbook OR lottery OR betting) (ransomware OR cyberattack OR "data breach" OR hacked OR exploit OR drained)
+    - '"illegal gambling" OR "unlicensed casino" OR "betting ring" OR "match-fixing" OR "gambling syndicate"'
+    en-GB/GB:
+    - '"online casino" OR "crypto casino" OR sportsbook OR "sports betting" OR "online gambling" OR iGaming OR "betting app"'
+    - ("gambling licence" OR "gaming license" OR "licence revoked" OR "licence suspended" OR "regulator fines" OR "cease and desist") (casino OR betting OR sportsbook)
+    - (casino OR sportsbook OR lottery OR betting) (ransomware OR cyberattack OR "data breach" OR hacked OR exploit OR drained)
+    - '"illegal gambling" OR "unlicensed casino" OR "betting ring" OR "match-fixing" OR "gambling syndicate"'
+    - '"prediction market" OR "prediction markets" OR "event contracts" OR "sports event contracts"'
+    - (streamer OR influencer OR YouTuber OR "Kick") (gambling OR casino OR "betting ad" OR sponsorship)
+    - '"sweepstakes casino" OR "social casino" OR "dual currency"'
+    - ("class action" OR lawsuit OR "attorney general") (casino OR sportsbook OR "prediction market")
+    en-IE/IE:
+    - '"online casino" OR "crypto casino" OR sportsbook OR "sports betting" OR "online gambling" OR iGaming OR "betting app"'
+    - ("gambling licence" OR "gaming license" OR "licence revoked" OR "licence suspended" OR "regulator fines" OR "cease and desist") (casino OR betting OR sportsbook)
+    - (casino OR sportsbook OR lottery OR betting) (ransomware OR cyberattack OR "data breach" OR hacked OR exploit OR drained)
+    - '"illegal gambling" OR "unlicensed casino" OR "betting ring" OR "match-fixing" OR "gambling syndicate"'
+    en-IN/IN:
+    - '"online casino" OR "crypto casino" OR sportsbook OR "sports betting" OR "online gambling" OR iGaming OR "betting app"'
+    - ("gambling licence" OR "gaming license" OR "licence revoked" OR "licence suspended" OR "regulator fines" OR "cease and desist") (casino OR betting OR sportsbook)
+    - (casino OR sportsbook OR lottery OR betting) (ransomware OR cyberattack OR "data breach" OR hacked OR exploit OR drained)
+    - '"illegal gambling" OR "unlicensed casino" OR "betting ring" OR "match-fixing" OR "gambling syndicate"'
+    en-KE/KE:
+    - '"online casino" OR "crypto casino" OR sportsbook OR "sports betting" OR "online gambling" OR iGaming OR "betting app"'
+    - ("gambling licence" OR "gaming license" OR "licence revoked" OR "licence suspended" OR "regulator fines" OR "cease and desist") (casino OR betting OR sportsbook)
+    - (casino OR sportsbook OR lottery OR betting) (ransomware OR cyberattack OR "data breach" OR hacked OR exploit OR drained)
+    - '"illegal gambling" OR "unlicensed casino" OR "betting ring" OR "match-fixing" OR "gambling syndicate"'
+    en-NG/NG:
+    - '"online casino" OR "crypto casino" OR sportsbook OR "sports betting" OR "online gambling" OR iGaming OR "betting app"'
+    - ("gambling licence" OR "gaming license" OR "licence revoked" OR "licence suspended" OR "regulator fines" OR "cease and desist") (casino OR betting OR sportsbook)
+    - (casino OR sportsbook OR lottery OR betting) (ransomware OR cyberattack OR "data breach" OR hacked OR exploit OR drained)
+    - '"illegal gambling" OR "unlicensed casino" OR "betting ring" OR "match-fixing" OR "gambling syndicate"'
+    en-NZ/NZ:
+    - '"online casino" OR "crypto casino" OR sportsbook OR "sports betting" OR "online gambling" OR iGaming OR "betting app"'
+    - ("gambling licence" OR "gaming license" OR "licence revoked" OR "licence suspended" OR "regulator fines" OR "cease and desist") (casino OR betting OR sportsbook)
+    - (casino OR sportsbook OR lottery OR betting) (ransomware OR cyberattack OR "data breach" OR hacked OR exploit OR drained)
+    - '"illegal gambling" OR "unlicensed casino" OR "betting ring" OR "match-fixing" OR "gambling syndicate"'
+    en-PH/PH:
+    - '"online casino" OR "crypto casino" OR sportsbook OR "sports betting" OR "online gambling" OR iGaming OR "betting app"'
+    - ("gambling licence" OR "gaming license" OR "licence revoked" OR "licence suspended" OR "regulator fines" OR "cease and desist") (casino OR betting OR sportsbook)
+    - (casino OR sportsbook OR lottery OR betting) (ransomware OR cyberattack OR "data breach" OR hacked OR exploit OR drained)
+    - '"illegal gambling" OR "unlicensed casino" OR "betting ring" OR "match-fixing" OR "gambling syndicate"'
+    en-SG/SG:
+    - '"online casino" OR "crypto casino" OR sportsbook OR "sports betting" OR "online gambling" OR iGaming OR "betting app"'
+    - ("gambling licence" OR "gaming license" OR "licence revoked" OR "licence suspended" OR "regulator fines" OR "cease and desist") (casino OR betting OR sportsbook)
+    - (casino OR sportsbook OR lottery OR betting) (ransomware OR cyberattack OR "data breach" OR hacked OR exploit OR drained)
+    - '"illegal gambling" OR "unlicensed casino" OR "betting ring" OR "match-fixing" OR "gambling syndicate"'
+    en-US/US:
+    - '"online casino" OR "crypto casino" OR sportsbook OR "sports betting" OR "online gambling" OR iGaming OR "betting app"'
+    - ("gambling licence" OR "gaming license" OR "licence revoked" OR "licence suspended" OR "regulator fines" OR "cease and desist") (casino OR betting OR sportsbook)
+    - (casino OR sportsbook OR lottery OR betting) (ransomware OR cyberattack OR "data breach" OR hacked OR exploit OR drained)
+    - '"illegal gambling" OR "unlicensed casino" OR "betting ring" OR "match-fixing" OR "gambling syndicate"'
+    - '"prediction market" OR "prediction markets" OR "event contracts" OR "sports event contracts"'
+    - (streamer OR influencer OR YouTuber OR "Kick") (gambling OR casino OR "betting ad" OR sponsorship)
+    - '"sweepstakes casino" OR "social casino" OR "dual currency"'
+    - ("class action" OR lawsuit OR "attorney general") (casino OR sportsbook OR "prediction market")
+    en-ZA/ZA:
+    - '"online casino" OR "crypto casino" OR sportsbook OR "sports betting" OR "online gambling" OR iGaming OR "betting app"'
+    - ("gambling licence" OR "gaming license" OR "licence revoked" OR "licence suspended" OR "regulator fines" OR "cease and desist") (casino OR betting OR sportsbook)
+    - (casino OR sportsbook OR lottery OR betting) (ransomware OR cyberattack OR "data breach" OR hacked OR exploit OR drained)
+    - '"illegal gambling" OR "unlicensed casino" OR "betting ring" OR "match-fixing" OR "gambling syndicate"'
+    es-419/AR:
+    - '"casino online" OR "casa de apuestas" OR "apuestas deportivas" OR "juego online" OR "juegos de azar" OR "apuestas en línea"'
+    - ("licencia de juego" OR "licencia de apuestas" OR sanción OR multa OR "bloqueo de sitios") (apuestas OR casino)
+    - (hackeo OR ciberataque OR "filtración de datos") ("casa de apuestas" OR casino OR lotería)
+    - ("apuestas ilegales" OR "juego ilegal" OR "casino ilegal" OR "amaño de partidos") (detenidos OR allanamiento OR operativo OR imputados)
+    - '"mercado de predicciones" OR "mercados de predicción" OR "mercados predictivos"'
+    es-419/MX:
+    - '"casino online" OR "casa de apuestas" OR "apuestas deportivas" OR "juego online" OR "juegos de azar" OR "apuestas en línea"'
+    - ("licencia de juego" OR "licencia de apuestas" OR sanción OR multa OR "bloqueo de sitios") (apuestas OR casino)
+    - (hackeo OR ciberataque OR "filtración de datos") ("casa de apuestas" OR casino OR lotería)
+    - ("apuestas ilegales" OR "juego ilegal" OR "casino ilegal" OR "amaño de partidos") (detenidos OR allanamiento OR operativo OR imputados)
+    - '"mercado de predicciones" OR "mercados de predicción" OR "mercados predictivos"'
+    es/ES:
+    - '"casino online" OR "casa de apuestas" OR "apuestas deportivas" OR "juego online" OR "juegos de azar" OR "apuestas en línea"'
+    - ("licencia de juego" OR "licencia de apuestas" OR sanción OR multa OR "bloqueo de sitios") (apuestas OR casino)
+    - (hackeo OR ciberataque OR "filtración de datos") ("casa de apuestas" OR casino OR lotería)
+    - ("apuestas ilegales" OR "juego ilegal" OR "casino ilegal" OR "amaño de partidos") (detenidos OR allanamiento OR operativo OR imputados)
+    - '"mercado de predicciones" OR "mercados de predicción" OR "mercados predictivos"'
+    fi/FI:
+    - nettikasino OR rahapeli OR rahapelit OR vedonlyönti OR rahapeliyhtiö
+    - (lisenssi OR rahapelilaki OR seuraamusmaksu OR "toimilupa") (rahapeli OR Veikkaus)
+    - (tietomurto OR tietovuoto) (rahapeli OR kasino OR Veikkaus)
+    - '"laiton rahapeli" OR "laittomat rahapelit" OR sopupeli'
+    - ennustemarkkina OR ennustemarkkinat
+    fr/FR:
+    - '"casino en ligne" OR "jeux d''argent" OR "paris sportifs" OR "jeux de hasard" OR "jeu en ligne"'
+    - ("licence de jeux" OR agrément OR amende OR sanction OR blocage) ("jeux d'argent" OR "paris sportifs")
+    - (piratage OR cyberattaque OR "fuite de données") (casino OR "paris sportifs" OR loterie)
+    - ("paris illégaux" OR "jeux illégaux" OR "site illégal" OR "matchs truqués") (interpellations OR "mis en examen" OR démantelé)
+    - '"marché de prédiction" OR "marchés de prédiction" OR "marchés prédictifs"'
+    he/IL:
+    - הימורים OR "קזינו אונליין" OR "אתר הימורים" OR "הימורים לא חוקיים"
+    hi/IN:
+    - '"ऑनलाइन सट्टा" OR सट्टेबाजी OR "ऑनलाइन जुआ" OR "बेटिंग ऐप" OR "ऑनलाइन गेमिंग" OR "महादेव ऐप"'
+    - प्रतिबंध OR कानून OR "ऑनलाइन गेमिंग" विधेयक OR लाइसेंस
+    hu/HU:
+    - szerencsejáték OR "online kaszinó" OR sportfogadás OR fogadóiroda
+    - (engedély OR bírság OR blokkolás) (szerencsejáték OR SZTFH)
+    - '"illegális szerencsejáték" OR bundázás'
+    id/ID:
+    - '"judi online" OR judol OR "situs judi" OR "slot online" OR "bandar judi" OR togel'
+    - (diblokir OR Komdigi OR "rekening judi" OR "pemblokiran") (judi)
+    - (peretasan OR "kebocoran data") (judi)
+    - '"pasar prediksi"'
+    it/IT:
+    - '"casinò online" OR "gioco d''azzardo" OR scommesse OR "gioco online" OR "gioco pubblico"'
+    - (concessione OR concessioni OR sanzione OR multa OR "siti oscurati") ("gioco online" OR scommesse)
+    - ("attacco hacker" OR "violazione dei dati" OR cyberattacco) (scommesse OR casinò OR lotteria)
+    - ("scommesse illegali" OR "gioco illegale" OR "scommesse clandestine") (arresti OR sequestro OR "Guardia di Finanza")
+    - '"mercati predittivi" OR "mercato delle previsioni" OR "prediction market"'
+    ja/JP:
+    - オンラインカジノ OR 賭博 OR スポーツベッティング OR スポーツ賭博 OR オンラインギャンブル
+    - カジノ 免許 OR カジノ管理委員会 OR "IR整備" OR 規制 OR ブロッキング
+    - (不正アクセス OR 情報流出 OR サイバー攻撃) (カジノ OR 賭博 OR 宝くじ)
+    - (違法賭博 OR 常習賭博 OR 賭博開帳) (逮捕 OR 摘発 OR 書類送検)
+    - 予測市場 OR ポリマーケット OR カルシ
+    ko/KR:
+    - '"온라인 카지노" OR "불법 도박" OR 도박사이트 OR 스포츠토토 OR "사설 토토" OR "온라인 도박"'
+    - 사행산업 OR 사감위 OR "카지노 허가" OR 과징금 OR "접속 차단"
+    - (해킹 OR "개인정보 유출") (도박 OR 카지노 OR 토토)
+    - ("불법 도박사이트" OR "도박 조직" OR 승부조작 OR 홀덤펍) (검거 OR 구속 OR 적발)
+    - 예측시장 OR 폴리마켓 OR 칼시
+    ms/MY:
+    - '"judi dalam talian" OR "judi online" OR "sindiket judi" OR "pusat panggilan judi"'
+    - (sekat OR MCMC OR lesen) (judi)
+    nl/NL:
+    - '"online casino" OR gokken OR goksite OR kansspelen OR gokbedrijf OR sportweddenschappen'
+    - (vergunning OR boete OR "last onder dwangsom" OR ingetrokken) (Kansspelautoriteit OR Kansspelcommissie OR goksite)
+    - (hack OR datalek OR cyberaanval) (casino OR gokbedrijf OR loterij)
+    - ("illegaal gokken" OR "illegale goksite" OR matchfixing) (aangehouden OR inval OR FIOD)
+    - voorspellingsmarkt OR voorspellingsmarkten OR voorspelmarkt
+    - gokverliezen terugvorderen OR terugbetalen
+    no/NO:
+    - nettkasino OR pengespill OR spillselskap OR nettcasino OR betting
+    - (tvangsmulkt OR lisens OR "DNS-blokkering" OR vedtak) (Lotteritilsynet OR pengespill)
+    - (dataangrep OR datalekkasje) (pengespill OR kasino)
+    - '"ulovlig pengespill" OR kampfiksing'
+    - prediksjonsmarked OR prediksjonsmarkeder
+    pl/PL:
+    - '"kasyno internetowe" OR "kasyno online" OR hazard OR bukmacher OR "zakłady bukmacherskie"'
+    - (zezwolenie OR kara OR "rejestr domen" OR licencja) (hazard OR bukmacher)
+    - ("wyciek danych" OR "atak hakerski") (bukmacher OR kasyno OR Totalizator)
+    - ("nielegalny hazard" OR "nielegalne zakłady" OR "ustawianie meczów") (zatrzymani OR KAS OR CBŚP)
+    - '"rynek predykcyjny" OR "rynki predykcyjne"'
+    pt-BR/BR:
+    - bets OR "casa de apostas" OR "apostas esportivas" OR "cassino online" OR "jogos de azar" OR "jogo do tigrinho"
+    - ("Secretaria de Prêmios e Apostas" OR "autorização" OR "outorga" OR multa OR bloqueio OR Anatel) (bets OR apostas)
+    - ("ataque hacker" OR "vazamento de dados" OR invasão) (bet OR "casa de apostas" OR cassino)
+    - ("bets ilegais" OR "apostas ilegais" OR "jogo ilegal") (operação OR presos OR "Polícia Federal" OR "lavagem de dinheiro")
+    - '"mercado de previsões" OR "mercados preditivos" OR "mercado de previsão"'
+    pt-PT/PT:
+    - bets OR "casa de apostas" OR "apostas esportivas" OR "cassino online" OR "jogos de azar" OR "jogo do tigrinho"
+    - ("Secretaria de Prêmios e Apostas" OR "autorização" OR "outorga" OR multa OR bloqueio OR Anatel) (bets OR apostas)
+    - ("ataque hacker" OR "vazamento de dados" OR invasão) (bet OR "casa de apostas" OR cassino)
+    - ("bets ilegais" OR "apostas ilegais" OR "jogo ilegal") (operação OR presos OR "Polícia Federal" OR "lavagem de dinheiro")
+    - '"mercado de previsões" OR "mercados preditivos" OR "mercado de previsão"'
+    ro/RO:
+    - '"jocuri de noroc" OR pariuri OR "cazinou online" OR "case de pariuri"'
+    - (licență OR amendă OR "lista neagră") (ONJN OR "jocuri de noroc")
+    - ("jocuri de noroc ilegale" OR "pariuri ilegale") (percheziții OR DIICOT OR reținuți)
+    ru/RU:
+    - онлайн-казино OR "азартные игры" OR букмекер OR "ставки на спорт" OR "игорный бизнес"
+    - (лицензия OR штраф OR блокировка OR Роскомнадзор OR ЕРАИ) (казино OR букмекер)
+    - (взлом OR "утечка данных" OR хакеры) (казино OR букмекер)
+    - ("нелегальное казино" OR "подпольное казино" OR "договорные матчи") (задержаны OR "уголовное дело")
+    - '"рынок предсказаний" OR "рынки предсказаний" OR "рынок прогнозов"'
+    sk/SK:
+    - '"hazardné hry" OR "online kasíno" OR stávkovanie OR "stávková kancelária"'
+    - (licencia OR pokuta OR "zakázané weby") ("hazardných hier")
+    sv/SE:
+    - nätcasino OR spelbolag OR "spel om pengar" OR betting OR vadslagning
+    - (sanktionsavgift OR licens OR varning OR förbud) (Spelinspektionen OR spelbolag)
+    - (dataintrång OR hackerattack) (spelbolag OR casino)
+    - '"olagligt spel" OR matchfixning OR "olicensierat"'
+    - prediktionsmarknad OR prediktionsmarknader
+    th/TH:
+    - พนันออนไลน์ OR เว็บพนัน OR คาสิโนออนไลน์ OR บ่อนออนไลน์ OR แทงบอล OR สล็อต
+    - ใบอนุญาต OR กฎหมายคาสิโน OR "เอนเตอร์เทนเมนต์คอมเพล็กซ์" OR ปิดกั้นเว็บ
+    - ตลาดทำนาย OR "Polymarket"
+    tl/PH:
+    - '"online sugal" OR POGO OR "e-sabong" OR "online gambling"'
+    - (PAGCOR OR "e-wallet" OR lisensya OR ban) (sugal OR gambling)
+    tr/TR:
+    - '"yasa dışı bahis" OR "sanal kumar" OR "bahis sitesi" OR "online kumar" OR "sanal bahis" OR iddaa'
+    - (lisans OR "erişim engeli" OR BTK OR "Spor Toto" OR ceza) (bahis OR kumar)
+    - ("siber saldırı" OR "veri sızıntısı" OR hacklendi) (bahis OR kumar)
+    - ("yasa dışı bahis" OR "sanal kumar") (operasyon OR gözaltı OR tutuklandı OR MASAK OR "el konuldu")
+    - '"tahmin piyasası" OR "tahmin piyasaları" OR "tahmin pazarı"'
+    uk/UA:
+    - онлайн-казино OR "азартні ігри" OR букмекер OR "гральний бізнес" OR "ставки на спорт"
+    - (ліцензія OR штраф OR блокування OR PlayCity) (казино OR "гральний бізнес")
+    - (злам OR "витік даних" OR хакери) (казино OR букмекер)
+    - ("нелегальне казино" OR "підпільне казино" OR "договірні матчі") (викрили OR затримали OR БЕБ)
+    - '"ринок прогнозів" OR "ринки прогнозів" OR "ринок передбачень"'
+    vi/VN:
+    - '"đánh bạc trực tuyến" OR "cờ bạc online" OR "cá độ bóng đá" OR "đánh bạc qua mạng" OR "casino trực tuyến"'
+    - ("đường dây đánh bạc" OR "tổ chức đánh bạc") (triệt phá OR khởi tố OR "bắt giữ")
+    - '"thị trường dự đoán"'
+    zh-HK/HK:
+    - 網上賭博 OR 非法賭博 OR 外圍賭博 OR 博彩 OR 賭牌 OR 博企
+    - 博彩監察協調局 OR 賭牌 OR 馬會 OR 發牌
+    zh-TW/TW:
+    - 線上博弈 OR 線上賭場 OR 賭博網站 OR 博弈機房 OR 運彩 OR 網路賭博
+    - 預測市場
+
 # ================================================================ forum
 forum:
   boards: [{id: 83, pages: 2}, 56, 228, 207]   # 83 Scam Accusations, 56 Gambling, 228 Gambling discussion, 207 Investor games

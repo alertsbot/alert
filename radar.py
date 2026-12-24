@@ -1376,7 +1376,8 @@ def news_jobs(ncfg, extra_brands=()):
     jobs = []
     for e, ed in enumerate(ncfg.get("editions", [])):
         words = ed.get("words", [])
-        more_q = (ncfg.get("more_queries") or {}).get(f"{ed.get('lang')}/{ed.get('country')}", []) if not ed.get("name") else []
+        ek = f"{ed.get('lang')}/{ed.get('country')}"
+        more_q = ((ncfg.get("more_queries") or {}).get(ek, []) + (ncfg.get("more_queries_native") or {}).get(ek, [])) if not ed.get("name") else []
         for q in list(dict.fromkeys(ed.get("queries", []) + more_q)):
             jobs.append((e, q, "generic"))
         for w in ed.get("words", [])[:harvest and 4 or 0]:
@@ -1436,7 +1437,7 @@ def check_news(cfg, state, http, t, budget=None):
     exclude = [x.lower() for x in ncfg.get("exclude_sources", [])]
     hot = re.compile("|".join(re.escape(b.lower()) for b in ncfg.get("brands", []) + ncfg.get("hot_words", [])), re.I)
     topic_re_news = outlet_terms(cfg)[2]
-    rotation = big_rest + news_jobs(ncfg, cfg.get("wallet_brands", []))
+    rotation = big_rest + news_jobs(ncfg, cfg.get("wallet_brands", []) + ncfg.get("extra_brands", []))
     # the list of searches changed (config edit): a new search brings up days of older headlines the first
     # time it runs, so for one full rotation only items from the last 3 hours count as new
     sig = hashlib.sha1(repr(sorted((eds[e].get("lang"), eds[e].get("country"), q) for e, q, _ in big_core + rotation)).encode()).hexdigest()[:12]
