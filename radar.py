@@ -1317,7 +1317,53 @@ def extra_engines(cfg, http, state, eds, budget=None):
                 if "rate limited" in str(ex):
                     st["gdelt_rest"] = iso(now() + dt.timedelta(minutes=ecfg.get("gdelt_rest_min", 30)))
                 log(f"gdelt: {ex}")
+    if ecfg.get("gdelt_list", True) and not (budget and not budget.ok(35)):
+        try:
+            for kind, it in gdelt_list(cfg, http, eds, ecfg.get("gdelt_list_max", 80)):
+                res.append(((us, "gal", kind), [it]))
+        except Exception as ex:
+            log(f"gal: {type(ex).__name__}")
     return res
+
+
+GAMBLE_NOUNS = re.compile(
+    r"casino|kasino|cassino|gambl|betting|sportsbook|bookmaker|prediction market|sweepstakes|lotter|apuestas|apostas|jogo de azar|jogos de azar|"
+    r"\bbets\b|scommess|azzardo|gl[üu]cksspiel|sportwetten|wettanbieter|paris sportifs|jeux d.argent|jeux de hasard|hazardu|hazardow|hazardzi|kansspel|gokken|"
+    r"spelbolag|rahapel|pengespill|kumarhane|bahis|\bjudi\b|judol|togel|c[ờo] b[ạa]c|sugal|казино|азартн|букмекер|хазарт|kladion|"
+    r"τζόγο|στοίχημα|hazardn|szerencsej|jocuri de noroc|pariuri|賭博|カジノ|賭場|赌博|赌场|博彩|도박|카지노|พนัน|คาสิโน|जुआ|सट्टा|قمار|مراهن|קזינו|הימורים", re.I)
+
+
+def gdelt_list(cfg, http, eds, most=80):
+    """GDELT's article list: every article its crawler picked up worldwide in the last quarter of an hour,
+    with the headline in its own language, in one download. Headlines that name a watched brand, or a
+    gambling word next to a trouble word of any edition, go into the same pipeline as search results.
+    Searches only find what they ask for; this also finds the story nobody thought to search for."""
+    r = http.get("https://data.gdeltproject.org/gdeltv3/gal/feed.rss", retry=False, timeout=30)
+    r.raise_for_status()
+    brand_re = outlet_terms(cfg)[0]
+    words = sorted({w.lower() for ed in eds for w in ed.get("words", []) if len(w) >= 4}, key=len, reverse=True)
+    trouble = re.compile("|".join(re.escape(w) for w in words), re.I) if words else None
+    word_re = outlet_terms(cfg)[1]
+    out = []
+    for m in re.finditer(r"<item>(.*?)</item>", r.text, re.S):
+        g = lambda tag: html.unescape(re.sub(r"<!\[CDATA\[|\]\]>", "", (re.search(rf"<{tag}>(.*?)</{tag}>", m.group(1), re.S) or [0, ""])[1])).strip()
+        title, link = g("title"), g("link")
+        if not title or not link.startswith("http"):
+            continue
+        b = brand_re.search(title)
+        kind = None
+        if b and b.group(0).lower() not in AMBIGUOUS_BRANDS:
+            kind = "big"
+        elif GAMBLE_NOUNS.search(title) and (word_re.search(title) or (trouble is not None and trouble.search(title))) \
+                and not TIPS_RE.search(title) and not PROMO_RE.search(title):
+            kind = "generic"
+        if not kind:
+            continue
+        dom = re.sub(r"^www\.", "", link.split("/")[2])
+        out.append((kind, {"title": title + " - " + dom, "link": link, "date": g("pubDate"), "source": dom, "source_url": "https://" + dom}))
+        if len(out) >= most:
+            break
+    return out
 
 
 def news_jobs(ncfg, extra_brands=()):
@@ -4317,7 +4363,7 @@ def ai_call_tool(http, key, acfg, system, user, tool, max_tokens=None, lists=("i
         tool = {k: v for k, v in tool.items() if k != "strict"}
     body = {"model": model, "max_tokens": max_tokens or acfg.get("max_tokens", 8000),
             "system": _system(system, acfg.get("cache_1h", True)), "messages": [{"role": "user", "content": user}],
-            "tools": [tool], "tool_choice": {"type": "auto"} if "forced:" + model in AI_OFF else {"type": "tool", "name": tool["name"]}}
+            "tools": [tool], "tool_choice": {"type": "auto"} if big or "forced:" + model in AI_OFF else {"type": "tool", "name": tool["name"]}}
     if body["tool_choice"]["type"] == "auto":
         body["messages"][0]["content"] = user + f"\n\nAnswer by calling the {tool['name']} tool."
     js = ai_post(http, key, body, time_left(120 if big else 90))
