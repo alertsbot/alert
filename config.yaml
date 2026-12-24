@@ -40,7 +40,7 @@ digest:
   max_week: 5                # lines in EARLIER THIS WEEK
   rank_pool: 36              # how many of the strongest stories of the last 48 hours are ranked for each digest
   max_register_lines: 2      # licence register lines for small, unknown sites per digest; the rest are counted in the footer
-  min_score: 40              # AI score needed to be listed at all
+  min_score: 45              # score needed to be listed at all (40 is "background": counted, not listed)
   week_min_score: 60         # older stories need this score, or new coverage in the last 48h
   instant_min_score: 85      # AI score for a news story to break through as BREAKING
   max_instant_per_day: 8     # more than this in 24h: the rest wait for the digest

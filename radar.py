@@ -1780,7 +1780,7 @@ def check_courts(cfg, state, http, t, budget=None):
             if by_name and not any(n.lower() in blob for n in names):
                 continue  # the name only appears somewhere deep in a document: not a case about it
             when = f" Latest filing {d.day} {d:%b %Y}." if d else ""
-            note = cut(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html.unescape(it.get("summary", "")))).strip(), 160)
+            note = cut(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html.unescape(html.unescape(it.get("summary", ""))))).strip(), 160)
             link = re.sub(r"(/docket/\d+/)\d+/", r"\1", it["link"] or "")  # the case page, not one document in it
             alerts.append(Alert(LOW, "pages", f"court:{k}",
                                 f"US FEDERAL COURT DOCKET: {it['title'][:180]}.{when} "
@@ -5084,6 +5084,26 @@ def judge2(cfg, http, batch, state, key, acfg):
     return True
 
 
+def plausible(finder, it, sid, line="", step=False):
+    """The story the AI names for an item must also look like it: a shared name or number with some likeness,
+    or strong likeness alone. A small model asked about dozens of items now and then hangs a dull one on
+    whatever known story is nearest (a licence application on a ban elsewhere, a trial in one region on a
+    verdict in another); that would bury the item for good."""
+    for text in (id_clean(plain(it["text"])), line):
+        if not text:
+            continue
+        if step and sid in finder.raw:
+            # a later step shares its actor with the story and often little else (a hack, then charges)
+            _, r_names, r_nums = finder.raw[sid]
+            if {n for n in id_names(text) & r_names if hstem(n) not in PLACES} or id_numbers(text) & r_nums:
+                return True
+        for c_sid, sim, names, nums in finder.candidates(text, k=8, floor=0.15):
+            if c_sid == sid:
+                if sim >= 0.4 or ((names or nums) and sim >= 0.22):
+                    return True
+    return False
+
+
 JUDGE_STATS = {}
 CORE_RE = re.compile(r"casino|sportsbook|gambl|betting|prediction market|kalshi|polymarket|bookmaker|wager", re.I)
 
@@ -5101,6 +5121,9 @@ def judge_apply(cfg, state, it, d, form, shown, recs, finder, t):
         it.pop(f, None)
     if form == "quick":
         verdict, sid = d.get("verdict"), str(d.get("story") or "").strip()
+        if verdict == "same_report" and sid in shown and sid in recs and not hard and not it.get("full") and not plausible(finder, it, sid):
+            it["full"] = True
+            return jstat("unlikely story")
         if verdict == "same_report" and sid in shown and sid in recs and not hard:
             rec = recs[sid]
             it.update(sid=sid, link="same_report", ai_score=min(25, rec["score"]), ai_keep="report", urgent=False, minor=False, rubric=RUBRIC,
@@ -5142,6 +5165,9 @@ def judge_apply(cfg, state, it, d, form, shown, recs, finder, t):
     sid = str(d.get("story") or "").strip()
     link = d.get("link") if d.get("link") in ("new_event", "new_step") else "new_event"
     rec = recs.get(sid) if sid in shown else None
+    if rec is not None and not hard and not plausible(finder, it, sid, line, step=True):
+        rec, link = None, "new_event"
+        jstat("unlikely step")
     if hard:
         link, rec = "new_event", None
     elif link == "new_step":
@@ -5163,6 +5189,10 @@ def judge_apply(cfg, state, it, d, form, shown, recs, finder, t):
     if link == "new_step":
         v["new_fact"] = cut(str(d.get("new_fact") or ""), 140)
     score, rel = judge_score(cfg, v, it, t)
+    if rel < 2 and link == "new_step":
+        # news with no gambling in it has no "developing" line: more of it is the same report
+        link = v["link"] = "same_report"
+        score, rel = judge_score(cfg, v, it, t)
     v["rel"] = rel
     if line and not NON_LATIN.search(line):
         it["line"] = line
@@ -6358,14 +6388,14 @@ def format_digest(cfg, state, http, t):
         # are not listed again as new.
         state["once_v"] = 1
         for s in state.get("stories", []):
-            if s.get("rubric") != RUBRIC and s["check"] not in HARD_CHECKS:
+            if s.get("rubric") != RUBRIC:
                 s.setdefault("shown", s["first"])
             for f in ("dscore", "dwhy", "ddup", "dfix", "dfixwhy", "dfix_fg", "dfix_r", "dfixstory", "dfacts"):
                 s.pop(f, None)
     in_digest = lambda s: any(x[1] == "digest" for x in (led_get(state, s.get("sid")) or {}).get("told", []))
     fresh = [s for s in uniq if t - parse_iso(s["first"]) <= new_h and not s.get("shown") and rank(s) >= floor
              and not (s.get("fg_dup") and (s.get("ai_score") or 0) < floor)]
-    steps = sorted([s for s in fresh if s.get("step")], key=lambda s: -rank(s))
+    steps = sorted([s for s in fresh if s.get("step") and rank(s) >= dcfg.get("step_min_score", 55)], key=lambda s: -rank(s))
     new, by_sid = [], {}
     for s in sorted([x for x in fresh if not x.get("step")], key=lambda s: (-rank(s), s["first"])):
         sid = s.get("sid")

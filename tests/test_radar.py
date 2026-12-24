@@ -904,7 +904,7 @@ def test_digest_ranks_the_best_stories_not_the_ones_marked_urgent(monkeypatch, c
     stories = []
     for i in range(30):   # a register changing thirty small licences in one morning, each marked urgent
         stories.append(story(f"reg:anjouan:exp:{i}", f"Anjouan licence ALSI-20251{i:04d} for smallsite{i}.bet moved from valid to expired", T, check="register",
-                             level="HIGH", urgent=True, ai_keep="update", ai_score=53, line=f"Anjouan licence for smallsite{i}.bet expired",
+                             level="HIGH", urgent=True, ai_keep="update", ai_score=53, line=f"Anjouan licence for smallsite{i}.bet expired", rubric=radar.RUBRIC,
                              facts={"event": "regulator_action", "subject": "known_online", "scale": "minor", "novelty": "new", "story": f"anjouan smallsite{i} licence expired"}))
     stories.append(story("n:big", "[en-US] Rainbet licence suspended by Curaçao regulator - Curacao Daily (23 Dec 2026) https://curacao.example/rainbet", T,
                          ai_keep="update", ai_score=83, line="Rainbet licence suspended by Curaçao regulator", pub_checked="2026-12-23T10:00:00Z", rubric=radar.RUBRIC,
@@ -1125,3 +1125,17 @@ def test_the_system_prompt_is_the_same_for_every_batch(monkeypatch):
     state["fg_index"]["recent"] = ["Another headline"]
     radar.judge2(CFG, None, [mk(2), mk(3)], state, "k", CFG.get("ai", {}))
     assert len(seen) == 2 and seen[0] == seen[1] and "{tier1}" not in seen[0]
+
+
+def test_the_story_the_ai_names_must_look_like_the_item():
+    """A licence application was hung on a ban in another country, a trial in one region on a verdict in another."""
+    f = radar.Finder()
+    f.add("s1", "Dutch Gaming Commission keeps ban on an online casino and sportsbook on one domain")
+    f.add("s2", "Kamchatka court convicts six members of a crime group over an underground casino")
+    f.add("s3", "Seven Chinese and Indonesian nationals held over a transnational online gambling website network")
+    for i in range(40):
+        f.add(f"x{i}", f"Unrelated company number {i} announces quarterly results in sector {i}")
+    item = lambda text: {"check": "news", "key": "n:1", "text": text + " - Outlet (24 Dec 2026) https://o.example/a"}
+    assert not radar.plausible(f, item("Hard Rock Bet Applies For Online Casino, Sportsbook License In Pennsylvania"), "s1")
+    assert not radar.plausible(f, item("Six residents of the Samara region will be tried for an underground casino"), "s2")
+    assert radar.plausible(f, item("7 Indonesian and Chinese men held in online gambling website network to be handed over"), "s3")
