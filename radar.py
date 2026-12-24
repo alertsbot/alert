@@ -4768,8 +4768,8 @@ why: at most 12 words on why it matters to this reader. Never mention tiers, sco
 
 HOW TO ANSWER
 Call the judge tool once. Put every item in exactly one of the two lists and copy its code exactly into ref.
-quick: items that are same_report (with the story id), off_beat (relevance 0, or relevance 1 and not major), or noise (tier 20 material). Nothing more is needed for them.
-full: every other item, with all fields. An item marked (answer in full) always goes in full.
+quick: items that are same_report (with the story id), off_beat (relevance 0, or relevance 1 and not major: nothing about gambling, betting or prediction markets in it), or noise (tier 20 material). Nothing more is needed for them. quick is only for what the reader would never want listed.
+full: every other item, with all fields. News of any size about a gambling operator, regulator, law, court case or prediction market goes in full, also when it is small (tier 40). If in doubt, full. An item marked (answer in full) always goes in full.
 
 EXAMPLE (all names invented; Orbit stands for a tier 1 crypto casino)
 TODAY: 2026-12-24
@@ -4798,13 +4798,16 @@ ITEMS
    maybe: none
 10. <rj10> [news, regionalnews.example] 26 detained in crypto investigation
    maybe: none
+11. <rk11> [news, tradeoutlet.example] Harbor Bet applies for online casino and sportsbook licence in Westland
+   maybe: none
 Correct answer
 quick: ra11 same_report s1a (a forum thread about a known story, no new fact). rd44 same_report s2b (another outlet). rf66 same_report s3c (same arrests, same number). rg77 noise. rh88 noise (a routine transfer). rj10 off_beat (crypto, no gambling in the item).
 full:
 rb22: relevance 3, gambling_link "Plinko returns to Orbit", who "orbit", who_kind crypto_casino, act launch_or_product_change, obj "plinko rtp", story s1a, link new_step, new_fact "Plinko is back on the site with a new audited RTP", kind news_report, tier 55, nudge 0, line "Orbit brings Plinko back with a new audited RTP after its $10M refund".
 rc33: relevance 1, gambling_link "", who "kestrel", who_kind crypto_exchange, act hack_or_theft, obj "hot wallet", amount "$14M", story "", link new_event, kind news_report, tier 55, nudge 0, line "Crypto exchange Kestrel freezes withdrawals after a $14M hot wallet hack", why "Large exchange hack, no gambling operator involved".
 re55: relevance 3, gambling_link "Foresight contracts", who "foresight", who_kind prediction_market, act court_ruling, obj "nevaria ban", story s2b, link new_step, new_fact "A judge blocked the state ban while the federal suit proceeds", kind news_report, tier 85, nudge 0.
-ri99: relevance 3, gambling_link "crypto casino Orbit", who "orbit", who_kind crypto_casino, act ownership_or_acquisition, obj "fight league boss", story "", link new_event, kind news_report, tier 85, nudge 0, line "Fight league boss buys crypto casino Orbit as a personal investment"."""
+ri99: relevance 3, gambling_link "crypto casino Orbit", who "orbit", who_kind crypto_casino, act ownership_or_acquisition, obj "fight league boss", story "", link new_event, kind news_report, tier 85, nudge 0, line "Fight league boss buys crypto casino Orbit as a personal investment".
+rk11: relevance 3, gambling_link "online casino and sportsbook licence", who "harbor bet", who_kind online_casino_or_sportsbook, act other, obj "westland licence", story "", link new_event, kind news_report, tier 40, nudge 0, line "Harbor Bet applies for an online casino and sportsbook licence in Westland" (small, but it is gambling news: full, not quick)."""
 
 J_ACTS = ["hack_or_theft", "drain_or_insolvency", "withdrawals_frozen", "site_offline_or_seized", "probe_opened", "arrest_or_raid",
           "charge_or_indictment", "conviction_or_sentence", "lawsuit_filed", "court_ruling", "regulator_fine", "ban_or_block",
@@ -4948,10 +4951,13 @@ def step_ok(rec, v):
     if any(word_sim(fact, x[2]) >= 0.6 for x in rec.get("steps", [])):
         return False
     acts = {rec.get("act")} | {x[1] for x in rec.get("steps", [])}
-    new_act = v.get("act") and v["act"] not in acts and v["act"] not in ("statement_or_reaction", "other", "data_or_research")
-    new_num = bool(id_numbers(fact) - id_numbers(known))
-    new_name = bool(id_names(fact) - id_names(known) - {str(v.get("who") or "").lower()})
-    return bool(new_act or new_num or new_name or (v.get("kind") == "official_source" and not rec.get("official")))
+    soft = ("statement_or_reaction", "other", "data_or_research", "leak_or_expose", "launch_or_product_change", "people_move", "onchain_move")
+    new_act = bool(v.get("act")) and v["act"] not in acts and v["act"] not in soft
+    # a number only counts where the story already had one to compare with (our own headlines mostly have none)
+    had = id_numbers(known)
+    new_num = bool(had) and bool(id_numbers(fact) - had) and not rec.get("fg")
+    first_official = v.get("kind") == "official_source" and not rec.get("official") and not rec.get("fg")
+    return bool(new_act or new_num or first_official)
 
 
 def same_key(rec, v, t):
@@ -5059,6 +5065,7 @@ def judge2(cfg, http, batch, state, key, acfg):
                 hit = by_ref.get(str(d.get("ref") or "").strip().strip("<>")) if isinstance(d, dict) else None
                 if not hit or id(hit[0]) in seen:
                     misfit += 1
+                    jstat("unknown code" if not hit else "answered twice")
                     continue
                 it, shown = hit
                 if judge_apply(cfg, state, it, d, form, shown, recs, finder, t):
@@ -5072,7 +5079,18 @@ def judge2(cfg, http, batch, state, key, acfg):
             it.pop("ai_pending", None)
         elif it not in failed and it not in deferred:
             it["ai_pending"] = it.get("ai_pending", 0) + 1
+            if not it.get("full"):
+                jstat("no answer")
     return True
+
+
+JUDGE_STATS = {}
+CORE_RE = re.compile(r"casino|sportsbook|gambl|betting|prediction market|kalshi|polymarket|bookmaker|wager", re.I)
+
+
+def jstat(k):
+    JUDGE_STATS[k] = JUDGE_STATS.get(k, 0) + 1
+    return False
 
 
 def judge_apply(cfg, state, it, d, form, shown, recs, finder, t):
@@ -5093,13 +5111,19 @@ def judge_apply(cfg, state, it, d, form, shown, recs, finder, t):
             if live is not None and not date_settled(live):
                 it["of_score"] = live.get("ai_score") or 0
             return True
-        if verdict not in ("off_beat", "noise") and not (verdict == "same_report" and hard):
-            return False
+        if verdict == "same_report" and not hard:
+            it["full"] = True  # a story it was not shown: asked again, in full
+            return jstat("unknown story")
+        if verdict not in ("off_beat", "noise", "same_report"):
+            return jstat("bad verdict")
         b = outlet_terms(cfg)[0].search(head)
-        online = (b and b.group(0).lower() not in AMBIGUOUS_BRANDS) or re.search(r"casino|sportsbook|betting site|prediction market", head, re.I)
-        if not hard and not it.get("full") and NEVER_DROP_RE.search(head) and online and not SPORT_EXTRA.search(head):
-            it["full"] = True  # hack, police or freeze words next to a casino: never waved through, asked again in full
-            return False
+        brand = b and b.group(0).lower() not in AMBIGUOUS_BRANDS
+        if not hard and not it.get("full") and not SPORT_EXTRA.search(head) and (
+                (NEVER_DROP_RE.search(head) and (brand or CORE_RE.search(head))) or (verdict == "off_beat" and (brand or CORE_RE.search(head)))):
+            # hack, police or freeze words next to a casino, or "nothing about gambling" said of an item that
+            # names a casino, a sportsbook or a watched brand: never waved through, asked again in full
+            it["full"] = True
+            return jstat("asked in full")
         it.update(ai_score=20 if verdict != "off_beat" else 10, ai_keep="report" if verdict != "off_beat" else "drop", rubric=RUBRIC,
                   facts={"novelty": "new", "story": ""})
         if hard:
@@ -5110,10 +5134,10 @@ def judge_apply(cfg, state, it, d, form, shown, recs, finder, t):
             it["urgent"], it["minor"] = False, verdict == "off_beat"
         return True
     if d.get("tier") not in (95, 85, 70, 55, 40, 20) or d.get("act") not in J_ACTS:
-        return False
+        return jstat("bad answer")
     line = cut(str(d.get("line") or ""), 160)
     if not hard and looks_english(it["text"]) and line and not verdict_fits(it["text"], f"{line} {d.get('who') or ''} {d.get('obj') or ''}"):
-        return False  # the line is about some other item
+        return jstat("line of another item")
     v = {k: d.get(k) for k in ("relevance", "gambling_link", "who", "who_kind", "act", "obj", "when", "amount", "kind", "unsure", "tier", "nudge")}
     sid = str(d.get("story") or "").strip()
     link = d.get("link") if d.get("link") in ("new_event", "new_step") else "new_event"
@@ -5865,7 +5889,7 @@ def digest_item(cfg, s, slugs, since=None, week=False, rank=None):
     head, meta, link = disp(s, 150)
     icon = TOPIC_ICON[topic(s)]
     num = f"<b>{rank}.</b> " if rank else ""
-    sc = s.get("dscore") if s.get("dscore") is not None else s.get("ai_score")
+    sc = s.get("ai_score")
     if sc is not None:
         sc = min(sc, story_cap(s))
         dot = "🔴" if sc >= 80 else "🟠" if sc >= 60 else "🟡" if sc >= 40 else "⚪"
@@ -5902,7 +5926,7 @@ def digest_item(cfg, s, slugs, since=None, week=False, rank=None):
     srcs = f"+{s['sources'] - 1} more source{'s' if s['sources'] > 2 else ''}" if s.get("sources", 1) > 1 and not s.get("also") else ""
     sub = " · ".join(x for x in [date, meta, srcs, more_note(s)] if x)
     arrow = f' <a href="{esc(link)}">↗</a>' if link else ""
-    w = s.get("dwhy") or s.get("why")
+    w = s.get("why")
     why = f"\n      {esc(cut(w, 110))}" if w and sc is not None and sc >= 50 else ""
     return (f"{num}{badge}{icon} <b>{esc(head)}</b>" + (" " + " ".join(tags) if tags else "")
             + f"\n      <i>{esc(sub)}</i>{arrow}" + why)
@@ -6329,6 +6353,15 @@ def format_digest(cfg, state, http, t):
     # Every story is listed in one digest, the first after it was found. What was listed before is not
     # listed again (a strong story used to stand in up to 28 digests); a new step in it is, once, as a step.
     new_h = dt.timedelta(hours=dcfg.get("new_hours", 24))
+    if state.get("once_v") != 1:
+        # The change-over: stories scored by the old rules were listed in earlier digests (up to 28 times) and
+        # are not listed again as new.
+        state["once_v"] = 1
+        for s in state.get("stories", []):
+            if s.get("rubric") != RUBRIC and s["check"] not in HARD_CHECKS:
+                s.setdefault("shown", s["first"])
+            for f in ("dscore", "dwhy", "ddup", "dfix", "dfixwhy", "dfix_fg", "dfix_r", "dfixstory", "dfacts"):
+                s.pop(f, None)
     in_digest = lambda s: any(x[1] == "digest" for x in (led_get(state, s.get("sid")) or {}).get("told", []))
     fresh = [s for s in uniq if t - parse_iso(s["first"]) <= new_h and not s.get("shown") and rank(s) >= floor
              and not (s.get("fg_dup") and (s.get("ai_score") or 0) < floor)]

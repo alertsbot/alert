@@ -907,18 +907,10 @@ def test_digest_ranks_the_best_stories_not_the_ones_marked_urgent(monkeypatch, c
                              level="HIGH", urgent=True, ai_keep="update", ai_score=53, line=f"Anjouan licence for smallsite{i}.bet expired",
                              facts={"event": "regulator_action", "subject": "known_online", "scale": "minor", "novelty": "new", "story": f"anjouan smallsite{i} licence expired"}))
     stories.append(story("n:big", "[en-US] Rainbet licence suspended by Curaçao regulator - Curacao Daily (23 Dec 2026) https://curacao.example/rainbet", T,
-                         ai_keep="update", ai_score=83, line="Rainbet licence suspended by Curaçao regulator", pub_checked="2026-12-23T10:00:00Z",
+                         ai_keep="update", ai_score=83, line="Rainbet licence suspended by Curaçao regulator", pub_checked="2026-12-23T10:00:00Z", rubric=radar.RUBRIC,
                          facts={"event": "regulator_action", "subject": "big_brand", "scale": "normal", "novelty": "new", "story": "rainbet curacao licence suspended"}))
     state = {"stories": stories, "fg_index": {"recent": [], "slugs": [], "at": "2099-01-01T00:00:00Z"}}
-    def ranker(url, body):
-        items = []
-        for n, row in radar.re.findall(r"(?m)^(\d+)\. (.*)$", body["messages"][0]["content"]):
-            m = radar.re.search(r"smallsite(\d+)", row)
-            f = {"event": "regulator_action", "subject": "known_online", "scale": "minor", "novelty": "new", "story": f"anjouan smallsite{m.group(1)} expiry"} if m else \
-                {"event": "regulator_action", "subject": "big_brand", "scale": "normal", "novelty": "new", "story": "rainbet curacao licence suspended"}
-            items.append(dict(f, id=int(n), why="test"))
-        return Resp(data={"content": [{"type": "tool_use", "input": {"items": items, "summary": "s"}}], "stop_reason": "tool_use", "usage": {}})
-    http = FakeHttp({"api.anthropic.com": ranker})
+    http = FakeHttp({"api.anthropic.com": fake_ai({})})
     text = radar.format_digest(CFG, state, http, T + dt.timedelta(minutes=30))
     assert text.index("Rainbet licence suspended") < text.index("Anjouan licence"), "the real story leads the digest"
     assert text.count("Anjouan licence for smallsite") <= 2, "thirty small licence notices are a line or two, not the digest"
