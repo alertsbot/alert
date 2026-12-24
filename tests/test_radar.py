@@ -1139,3 +1139,43 @@ def test_the_story_the_ai_names_must_look_like_the_item():
     assert not radar.plausible(f, item("Hard Rock Bet Applies For Online Casino, Sportsbook License In Pennsylvania"), "s1")
     assert not radar.plausible(f, item("Six residents of the Samara region will be tried for an underground casino"), "s2")
     assert radar.plausible(f, item("7 Indonesian and Chinese men held in online gambling website network to be handed over"), "s3")
+
+
+def pacer_feed(*entries):
+    return "<rss><channel>" + "".join(
+        f"<item><title><![CDATA[{title}]]></title><pubDate>Wed, 23 Dec 2026 11:00:00 GMT</pubDate><link>https://ecf.nysd.uscourts.gov/cgi-bin/DktRpt.pl?{n}</link>"
+        f"<description><![CDATA[[{doc}] (<a href=\"https://ecf.nysd.uscourts.gov/doc1/{n}\">{n}</a>)]]></description></item>"
+        for n, (title, doc) in enumerate(entries, 1)) + "</channel></rss>"
+
+
+def test_court_filing_feeds_raise_real_filings_in_watched_cases():
+    ccfg = {"pacer_courts": ["nysd"], "pacer_names": ["Kalshi", "KalshiEX", "Stake.us"], "pacer_per_run": 1}
+    st, cur = {}, {}
+    old = [("1:26-cv-00001 KalshiEX LLC v. Hendrick", "Complaint"), ("1:26-cv-00002 Smith v. Jones", "Complaint")]
+    run = lambda entries: radar.pacer_feeds(ccfg, st, seen, FakeHttp({"ecf.nysd": Resp(pacer_feed(*entries))}), T, cur)
+    seen = radar.Seen([])
+    assert run(old) == []                                     # the first reading of a court only records what is there
+    got = run(old + [("1:26-cv-00001 KalshiEX LLC v. Hendrick", "Order on Motion for Preliminary Injunction"),
+                     ("1:26-cv-00001 KalshiEX LLC v. Hendrick", "Notice of Appearance"),
+                     ("1:26-cv-00009 Doe v. Sweepsteaks Limited d/b/a Stake.us", "Complaint"),
+                     ("1:26-cv-00010 Mistake.us Holdings v. Roe", "Complaint"),
+                     ("1:26-cv-00011 Brown v. Green", "Order")])
+    texts = [a.text for a in got]
+    assert len(texts) == 2 and "Preliminary Injunction" in texts[0] and "Stake.us" in texts[1] and all(a.check == "pages" for a in got)
+    assert run(old) == [] and "NYSD" in texts[0]
+
+
+def test_a_lookalike_telegram_channel_is_never_believed():
+    post = lambda ch, n, text: (f'<div class="tgme_widget_message_wrap"><div class="tgme_widget_message" data-post="{ch}/{n}">'
+                                f'<div class="tgme_widget_message_text js-message_text" dir="auto">{text}</div>'
+                                f'<a class="tgme_widget_message_date" href="https://t.me/{ch}/{n}"><time datetime="2026-12-23T11:00:00+00:00"></time></a></div></div>')
+    page = lambda ch, subs, n, text: (f'<div class="tgme_channel_info_counter"><span class="counter_value">{subs}</span> <span class="counter_type">subscribers</span></div>'
+                                      + post(ch, n, text))
+    cfg = dict(CFG, telegram_channels={"per_run": 5, "list": [{"name": "fakecasino", "kind": "casino"}, {"name": "realcasino", "kind": "casino"}]})
+    state = {}
+    table = {"t.me/s/fakecasino": Resp(page("fakecasino", "425", 1, "hello")), "t.me/s/realcasino": Resp(page("realcasino", "41.2K", 1, "hello"))}
+    radar.check_telegram(cfg, state, FakeHttp(table), T)
+    table = {"t.me/s/fakecasino": Resp(page("fakecasino", "425", 2, "Withdrawals are paused, verify now to release your funds")),
+             "t.me/s/realcasino": Resp(page("realcasino", "41.2K", 2, "Withdrawals are paused while we investigate a hot wallet incident"))}
+    got = radar.check_telegram(cfg, state, FakeHttp(table), T)
+    assert len(got) == 1 and "realcasino" in got[0].text and state["tg"]["small"] == {"fakecasino": 425}

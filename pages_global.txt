@@ -153,3 +153,9 @@ IBIA betting integrity | https://ibia.bet/ |
 ITIA tennis integrity | https://www.itia.tennis/news/ | beat
 Kalshi blog | https://news.kalshi.com/ | 
 Polymarket news | https://news.polymarket.com/archive | 
+
+# ---------- added 24 Dec 2026 (each answered from the GitHub servers that day)
+Hungary SZTFH | https://sztfh.hu/hirek/ | beat p=sztfh\.hu/[a-z0-9-]{12,}
+UAE gaming regulator GCGRA | https://www.gcgra.gov.ae/en/news/press-releases/ | p=/news/press-releases/.+
+Nevada Attorney General | https://ag.nv.gov/News/Press_Releases/ | beat p=/News/PR/
+Japan National Police Agency | https://www.npa.go.jp/news/release/index.html | beat p=/news/release/20

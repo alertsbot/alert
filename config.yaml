@@ -409,28 +409,21 @@ pages:
 # trackers (any gambling story is HIGH). Add channels freely; dead ones are skipped.
 telegram_channels:
   per_run: 40
+  min_subscribers: 1000   # a channel with fewer is a dead name or a lookalike: read, never believed (checked 24 Dec 2026: eleven such removed)
   list:
-    - {name: hackless_ann, kind: security}
     - {name: investigations, kind: security}   # ZachXBT
+    - {name: defimon_alerts, kind: security}   # automated exploit alerts, minutes after the transaction
+    - {name: TreeNewsFeed, kind: news}
+    - {name: BWEnews, kind: news}
     - {name: lookonchainchannel, kind: security}
     - {name: spotonchain, kind: security}
-    - {name: peckshieldalert, kind: security}
-    - {name: cyvers_alerts, kind: security}
-    - {name: certikalert, kind: security}
-    - {name: slowmist_team, kind: security}
     - {name: tornado_watch, kind: security}
     - {name: cryptofactoryofficial, kind: security}
     - {name: whale_alert_io, kind: security}
     - {name: wublockchainenglish, kind: security}
     - {name: cointelegraph, kind: news}
     - {name: the_block_crypto, kind: news}
-    - {name: stakecom, kind: casino}
-    - {name: bcgameofficial, kind: casino}
-    - {name: rollbitofficial, kind: casino}
     - {name: shufflecom, kind: casino}
-    - {name: roobetofficial, kind: casino}
-    - {name: gamdomofficial, kind: casino}
-    - {name: metawin, kind: casino}
     - {name: betfuryofficial, kind: casino}
     - {name: rainbetcom, kind: casino}
     - {name: duelbits, kind: casino}
@@ -482,6 +475,15 @@ courts:
           '"crypto casino"', Roobet, Rollbit, '"VGW" OR "Chumba"', '"prediction market"', '"event contracts"',
           '"online casino" cryptocurrency']
   federal_register: ['"event contracts"', '"prediction market"', '"sweepstakes" gaming', '"online gambling"']
+  # The courts' own filing feeds, read directly (each answered from the GitHub servers on 24 Dec 2026). A case whose
+  # name carries one of pacer_names raises its new complaints, orders, opinions and judgments.
+  pacer_per_run: 5
+  pacer_courts: [nysd, nvd, njd, mad, cand, ilnd, dcd, azd, flsd, ded, txwd, mied, ohsd, mnd, utd]
+  pacer_names: [Kalshi, KalshiEX, Polymarket, Blockratize, QCX, "Stake.us", Sweepsteaks, Easygo, Roobet, Rollbit, "BC.Game", Gamdom, Rainbet,
+                "Shuffle.com", Duelbits, "Kick Streaming", DraftKings, FanDuel, Flutter Entertainment, BetMGM, bet365, Fanatics Betting,
+                Underdog, PrizePicks, Fliff, Novig, VGW, Chumba, "High 5", Pulsz, Yellow Social, McLuck, WOW Vegas, Crown Coins,
+                "Crypto.com", North American Derivatives, Robinhood Derivatives, ForecastEx, Railbird, "Gaming Control Board",
+                "Gaming Commission", "Lottery Commission", Commodity Futures Trading Commission]
 
 # ================================================================ solana
 # Solana wallets come from wallets.csv / the private secrets with chain "solana".

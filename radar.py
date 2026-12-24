@@ -1726,6 +1726,58 @@ def check_pages(cfg, state, http, t, budget=None, base_dir="."):
 
 
 # ---------------------------------------------------------------- courts and filings
+FEDREG_PI_RE = re.compile(r"event contract|prediction market|gambl|gaming|wager|sweepstake|betting|sports book|sportsbook|lotter", re.I)
+PACER_SKIP_RE = re.compile(r"pro hac|appearance|summons|certificate|scheduling|extension of time|to extend|referring|referral|clerk|disclosure statement|"
+                           r"filing fee|minute (order|entry)|set/reset|waiver of service|seal|exhibit|declaration|affidavit|letter|notice \(other\)|"
+                           r"consent to|electronic notice|transcript|mail returned|substitut|withdraw as attorney|pretrial|status report|~util", re.I)
+PACER_DOC_RE = re.compile(r"complaint|notice of removal|petition|indictment|information|order|opinion|judgment|injunction|restraining|"
+                          r"motion to dismiss|summary judgment|compel arbitration|notice of appeal|consent decree|settlement|"
+                          r"dismissal|verdict|plea|sentenc|class certif|multidistrict|transfer", re.I)
+
+
+def pacer_feeds(ccfg, st, seen, http, t, cur, budget=None):
+    """The federal courts' own filing feeds (every docket entry of the last day, per court), read directly:
+    a new suit or order in a case that names a watched company is seen 30 to 90 minutes after it is filed,
+    hours before the docket archive or any outlet has it. A few courts per cycle, in rotation."""
+    names = ccfg.get("pacer_names") or []
+    courts = ccfg.get("pacer_courts") or []
+    if not names or not courts:
+        return []
+    name_re = re.compile(r"(?<![A-Za-z])(" + "|".join(re.escape(n) for n in names) + r")(?![A-Za-z])", re.I)
+    alerts = []
+    for court in rotate(courts, cur, "pacer", ccfg.get("pacer_per_run", 5)):
+        if budget and not budget.ok(25):
+            break
+        try:
+            r = http.get(f"https://ecf.{court}.uscourts.gov/cgi-bin/rss_outside.pl", retry=False, timeout=20)
+            r.raise_for_status()
+            body = r.text
+        except Exception as e:
+            log(f"pacer: {type(e).__name__}")
+            continue
+        first = "pacer:" + court not in st.setdefault("queries", [])
+        if first:
+            st["queries"] = (st["queries"] + ["pacer:" + court])[-300:]
+        for item in re.findall(r"<item>(.*?)</item>", body, re.S):
+            title = html.unescape(re.sub(r"<!\[CDATA\[|\]\]>", "", (re.search(r"<title>(.*?)</title>", item, re.S) or [0, ""])[1])).strip()
+            if not name_re.search(title):
+                continue
+            desc = html.unescape(html.unescape(re.sub(r"<!\[CDATA\[|\]\]>", "", (re.search(r"<description>(.*?)</description>", item, re.S) or [0, ""])[1])))
+            doc = (re.search(r"\[([^\]]{3,120})\]", desc) or [0, ""])[1].strip()
+            link = html.unescape((re.search(r"<link>(.*?)</link>", item, re.S) or [0, ""])[1]).strip()
+            case = (re.match(r"\S+", title) or [""])[0]
+            k = "pc:" + hashlib.sha1(f"{court}|{case}|{doc.lower()}".encode()).hexdigest()[:14]
+            if k in seen:
+                continue
+            seen.add(k)
+            if first or not doc or PACER_SKIP_RE.search(doc) or not PACER_DOC_RE.search(doc):
+                continue
+            d = parse_any_date((re.search(r"<pubDate>(.*?)</pubDate>", item, re.S) or [0, ""])[1])
+            when = f" Filed {d.day} {d:%b %Y}." if d else ""
+            alerts.append(Alert(LOW, "pages", "court:" + k, f"US FEDERAL COURT FILING ({court.upper()}): {title[:170]}: {doc}.{when} {link}"))
+    return alerts
+
+
 def check_courts(cfg, state, http, t, budget=None):
     """Primary documents, before any outlet writes them up:
     - new US federal court cases naming a watched company (CourtListener's RECAP archive of PACER dockets),
@@ -1810,7 +1862,28 @@ def check_courts(cfg, state, http, t, budget=None):
                 alerts.append(Alert(LOW, "pages", f"fedreg:{k}",
                                     f"FEDERAL REGISTER ({x.get('type') or 'document'}, {ag}): {str(x.get('title') or '')[:200]}. "
                                     f"Published {x.get('publication_date')}. {x.get('html_url') or ''}"))
-    st["seen"] = seen.tail(8000)
+        try:  # documents on public inspection: readable one working day before they are published
+            res = http.json("https://www.federalregister.gov/api/v1/public-inspection-documents/current.json", timeout=20).get("results") or []
+        except Exception as e:
+            log(f"fedreg: {type(e).__name__}")
+            res = []
+        first = "frpi" not in st.setdefault("queries", [])
+        if first and res:
+            st["queries"] = (st["queries"] + ["frpi"])[-200:]
+        for x in res:
+            k = "frpi:" + str(x.get("document_number"))
+            if k in seen:
+                continue
+            seen.add(k)
+            title = str(x.get("title") or "")
+            if first or not FEDREG_PI_RE.search(title):
+                continue
+            ag = ", ".join(a.get("name") or a.get("raw_name") or "" for a in (x.get("agencies") or [])[:2])
+            alerts.append(Alert(LOW, "pages", k, f"FEDERAL REGISTER, NOT YET PUBLISHED ({x.get('type') or 'document'}, {ag}): {title[:200]}. "
+                                                 f"On public inspection, to be published {x.get('publication_date')}. "
+                                                 f"{x.get('pdf_url') or x.get('html_url') or ''}"))
+    alerts += pacer_feeds(ccfg, st, seen, http, t, state.setdefault("cursors", {}), budget)
+    st["seen"] = seen.tail(20000)
     st.setdefault("ok", iso(t))
     if ccfg.get("recap") and t - parse_iso(st["ok"]) > dt.timedelta(hours=8):
         raise RuntimeError("the court archive has not answered for 8 hours")
@@ -2649,9 +2722,22 @@ def check_telegram(cfg, state, http, t, budget=None):
             return c, ""
 
     alerts = []
+    small = st.setdefault("small", {})
     with ThreadPoolExecutor(8) as ex:
         for c, h in ex.map(one, batch):
             kind = "" if isinstance(c, str) else c.get("kind", "")
+            name = c if isinstance(c, str) else c["name"]
+            # Names on Telegram are taken over: a dead brand channel becomes a lookalike with a few hundred
+            # subscribers and a "verify now" lure. A channel under the floor is read but never believed.
+            m = re.search(r'counter_value">\s*([\d.,]+)\s*([KM]?)\s*</span>\s*<span class="counter_type">\s*subscriber', h)
+            if m:
+                subs = float(m.group(1).replace(",", "")) * {"K": 1e3, "M": 1e6}.get(m.group(2), 1)
+                if subs < tcfg.get("min_subscribers", 1000):
+                    small[name] = int(subs)
+                    for post, _ in TG_MSG_RE.findall(h):
+                        seen.add(post)
+                    continue
+                small.pop(name, None)
             for post, body in TG_MSG_RE.findall(h):
                 if post in seen:
                     continue

@@ -532,16 +532,6 @@ https://techcabal.com/feed/ cc:NG
 https://techcrunch.com/category/fintech/feed/ cc:US
 
 # ---------- forums (Reddit new posts)
-https://www.reddit.com/r/onlinegambling/new/.rss forum
-https://www.reddit.com/r/gambling/new/.rss forum
-https://www.reddit.com/r/sportsbook/new/.rss forum
-https://www.reddit.com/r/sweepstakescasinos/new/.rss forum
-https://www.reddit.com/r/stakeus/new/.rss forum
-https://www.reddit.com/r/CryptoCurrency/new/.rss forum
-https://www.reddit.com/r/ethereum/new/.rss forum
-https://www.reddit.com/r/Polymarket/new/.rss forum
-https://www.reddit.com/r/Kalshi/new/.rss forum
-https://www.reddit.com/r/CasinoGuru/new/.rss forum
 
 # ---------- court dockets (CourtListener searches; any brand hit is HIGH)
 https://www.courtlistener.com/feed/search/?q=%22Stake.us%22+OR+%22Sweepsteaks%22+OR+%22Easygo%22 court
@@ -550,3 +540,17 @@ https://www.courtlistener.com/feed/search/?q=Polymarket court
 https://www.courtlistener.com/feed/search/?q=%22sweepstakes+casino%22 court
 https://www.courtlistener.com/feed/search/?q=Roobet+OR+Rollbit+OR+%22BC.Game%22+OR+Shuffle.com court
 https://www.courtlistener.com/feed/search/?q=%22crypto+casino%22 court
+
+
+# ---------- official feeds (each answered from the GitHub servers on 24 Dec 2026). Reddit closed its feeds in Nov 2026: removed.
+https://www.gov.uk/search/news-and-communications.atom?keywords=gambling&order=updated-newest regulator igaming cc:GB
+https://caselaw.nationalarchives.gov.uk/atom.xml?query=gambling&order=-date court cc:GB
+https://www.justice.gov/news/rss?type=press_release&groupname=441&field_component=1981&search_api_language=en&require_all=0 court cc:US
+https://lpt.lrv.lt/lt/naujienos/rss/ regulator igaming cc:LT
+https://www.urhh.sk/feed/ regulator igaming cc:SK
+https://www.info.gov.hk/gia/rss/general_en.xml regulator cc:HK
+https://www.govinfo.gov/rss/bills.xml regulator cc:US
+https://www.parl.ca/legisinfo/en/bills/rss regulator cc:CA
+https://bills.parliament.uk/rss/allbills.rss regulator cc:GB
+https://api.instatus.com/status/status.polymarket.com/history.rss igaming
+https://www.courtlistener.com/feed/search/?q=Kalshi+OR+Polymarket&type=o&order_by=dateFiled+desc court
