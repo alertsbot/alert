@@ -1179,3 +1179,26 @@ def test_a_lookalike_telegram_channel_is_never_believed():
              "t.me/s/realcasino": Resp(page("realcasino", "41.2K", 2, "Withdrawals are paused while we investigate a hot wallet incident"))}
     got = radar.check_telegram(cfg, state, FakeHttp(table), T)
     assert len(got) == 1 and "realcasino" in got[0].text and state["tg"]["small"] == {"fakecasino": 425}
+
+
+def test_no_credit_holds_the_news_and_says_so_once(monkeypatch, capsys):
+    """24 Dec 2026: the API account ran out of credit. News must wait for it, not go out unjudged by keyword
+    rules, and the reader is told what to do, once."""
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    monkeypatch.setenv("RADAR_FORCE_DIGEST", "0")
+    monkeypatch.setattr(radar, "DEADLINE", [radar.time.time() + 600])
+    monkeypatch.setattr(radar.time, "sleep", lambda s: None)
+    broke = Resp(status=400, data={"error": {"message": "Your credit balance is too low to access the Anthropic API."}})
+    state = {"digest_slot": radar.digest_due(CFG, {}, T)}
+    A = radar.Alert
+    http = FakeHttp({"api.anthropic.com": broke, "fairgambling.com": Resp("", 404)})
+    for i in range(5):  # more cycles than the three tries after which an item used to go out by rule
+        radar.deliver(CFG, state, http, [A(radar.HIGH, "news", "n:h1", "Orbit casino hacked for $3M, police raid its office - Wire · Wire https://w.example/orbit")] if i == 0 else [],
+                      T + dt.timedelta(minutes=5 * i), True)
+    out = capsys.readouterr().out
+    assert state["ai_error"] == radar.NO_CREDIT and len(state["ai_queue"]) == 1 and not state.get("stories")
+    assert out.count("no credit left") == 1 and "BREAKING" not in out
+    # credit is back: the waiting item is judged and sent
+    http = FakeHttp({"api.anthropic.com": fake_ai({"orbit": CASE["orbit casino hacked"]}), "example": FRESH, "fairgambling.com": Resp("", 404)})
+    radar.deliver(CFG, state, http, [], T + dt.timedelta(minutes=30), True)
+    assert not state.get("ai_error") and not state["ai_queue"] and "BREAKING" in capsys.readouterr().out and "credit_told" not in state

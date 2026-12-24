@@ -4186,6 +4186,8 @@ AI_TOOL = {
 AI_USAGE = {"in": 0, "out": 0, "cache_read": 0, "cache_write": 0}
 AI_USAGE_BIG = {"in": 0, "out": 0, "cache_read": 0, "cache_write": 0}  # the few calls to the bigger model, priced apart
 AI_OFF = set()  # optional request features the API refused in this run ("ttl", "strict"): not asked for again
+AI_LAST = [""]  # the API's own words for the last refused request
+NO_CREDIT = "no credit left on the Anthropic account"
 
 
 def _track(acfg, js, big=False):
@@ -4262,6 +4264,7 @@ def ai_post(http, key, body, timeout):
             AI_OFF.add("forced:" + body["model"])
             body["tool_choice"] = {"type": "auto"}
         else:
+            AI_LAST[0] = msg[:160]
             break
     r.raise_for_status()
     return r.json()
@@ -5135,7 +5138,12 @@ def judge2(cfg, http, batch, state, key, acfg):
                 failed.extend(items[start:start + size])
                 errs.append(err)
         if calls:
+            AI_LAST[0] = ""
             take(one(calls[0]))  # the first call alone: it writes the prompt cache the others then read
+            if errs and "credit" in AI_LAST[0]:
+                for start, _ in calls[1:]:  # no credit on the account: the other calls would only be refused too
+                    failed.extend(items[start:start + size])
+                calls = calls[:1]
             with ThreadPoolExecutor(acfg.get("parallel", 4)) as ex:
                 for res in ex.map(one, calls[1:]):
                     take(res)
@@ -5160,6 +5168,8 @@ def judge2(cfg, http, batch, state, key, acfg):
         code = getattr(getattr(err, "response", None), "status_code", "")
         state["ai_error"] = {401: "API key not accepted", 403: "API key not allowed", 429: "rate limit or no credit left",
                              400: "request refused (check credit)"}.get(code, f"{type(err).__name__} {code}".strip())
+        if "credit" in AI_LAST[0]:
+            state["ai_error"] = NO_CREDIT
         log(f"ai/{type(err).__name__}{code}: {len(errs)} of the calls failed ({str(err)[:60] if isinstance(err, ValueError) else ''})")
     for it in deferred:
         it["ai_pending"] = it.get("ai_pending", 0)
@@ -6753,12 +6763,14 @@ def deliver(cfg, state, http, alerts, t, dry):
         for it in batch:
             if "ai_pending" not in it or it["check"] in HARD_CHECKS:
                 continue
-            if it.get("tries", 0) + 1 >= dcfg.get("ai_max_tries", 3):
+            if state.get("ai_error") == NO_CREDIT and t - parse_iso(it.setdefault("held", iso(t))) < dt.timedelta(hours=24):
+                hold.append(it)  # the account is out of credit: news waits for it (a day at most) instead of going out unjudged
+            elif it.get("tries", 0) + 1 >= dcfg.get("ai_max_tries", 3):
                 it["ai_failed"] = True  # give up: rule-based result, still filtered
             else:
                 it["tries"] = it.get("tries", 0) + 1
                 hold.append(it)
-    state["ai_queue"] = hold[-400:]
+    state["ai_queue"] = hold[-1500:]
     ready = [it for it in batch if it not in hold]
     state.pop("inbox", None)  # an old copy of every item, never read again: 3 MB less to save each cycle
     new_stories = add_to_stories(state, ready, t, keep_hours=max(dcfg.get("memory_days", 14), dcfg.get("keep_days", 7)) * 24,
@@ -6902,6 +6914,16 @@ def deliver(cfg, state, http, alerts, t, dry):
             body = "\n\n".join(parts) if parts else "Nothing new in this window."
             out.append((head + "\n\n" + body, "report", False))
 
+    if state.get("ai_error") == NO_CREDIT and ai_on():
+        told = state.get("credit_told")
+        if not told or t - parse_iso(told) >= dt.timedelta(hours=12):
+            state["credit_told"] = iso(t)
+            out.append(("⚠️ <b>The AI has stopped: the Anthropic API account has no credit left</b>\nAdd credit at console.anthropic.com "
+                        "(Plans &amp; Billing); the radar picks up by itself within five minutes. Until then news, forum and social items "
+                        f"wait unjudged ({len(state.get('ai_queue', []))} waiting now, a day at most) and nothing from them is sent. On-chain, site, "
+                        "licence and register alerts keep working.", "notice", False))
+    elif state.get("credit_told") and not state.get("ai_error"):
+        state.pop("credit_told")
     if STAGE_FAILS:
         tr = state.setdefault("trouble", {})
         tr["n"] = tr.get("n", 0) + 1
