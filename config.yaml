@@ -33,12 +33,15 @@ telegram:
 digest:
   hours: [8, 12, 16, 20]     # local time (telegram.timezone)
   silent: false
+  new_hours: 24              # a story is listed in the first digest after it was found, if found within this many hours
+  step_min_score: 55         # a new step in a known story needs this score to be listed under "Developing"
+  max_steps: 5
   recent_hours: 48
   keep_days: 7               # how far back the digest's "earlier this week" section looks
   memory_days: 14            # how long a real story is remembered, so a late re-report is recognised as old news
-  max_recent: 8              # lines in LAST 48 HOURS
+  max_recent: 8              # lines under "New since the last digest"
   max_week: 5                # lines in EARLIER THIS WEEK
-  rank_pool: 36              # how many of the strongest stories of the last 48 hours are ranked for each digest
+  rank_pool: 30              # how many of the strongest new stories the digest editor reads
   max_register_lines: 2      # licence register lines for small, unknown sites per digest; the rest are counted in the footer
   min_score: 45              # score needed to be listed at all (40 is "background": counted, not listed)
   week_min_score: 60         # older stories need this score, or new coverage in the last 48h
@@ -500,3 +503,12 @@ ai:
   price_out: 0.50
   price_cache_read: 0.01
   price_cache_write: 0.125
+  price_cache_write_1h: 0.20  # the judging prompt is kept in the one-hour cache
+  judge: 2                    # 2 = the ledger judge (known stories, relevance with proof, tiers). 1 = the old table
+  gate: true                  # a news story about to ring as BREAKING is checked once more by the bigger model
+  big:                        # the bigger model: the BREAKING gate and the digest editor, a few calls a day
+    model: claude-sonnet-5-6
+    price_in: 2.0
+    price_out: 10.0
+    price_cache_read: 0.10
+    price_cache_write: 2.5

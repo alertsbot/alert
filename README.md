@@ -39,9 +39,15 @@ without using up the next scheduled one.
 
 ### The AI
 
-Claude Haiku judges every new item in batches of 20 through a fixed schema (keep / topic / one clean English line /
-score 0-100), merges duplicates and writes the digest summary. If the AI call fails, items wait for the next run
-instead of being shown unfiltered; after 3 failed runs the rule-based filter is used. The digest says when it is failing.
+Claude Haiku reads every new item, 25 at a time, next to the stories the radar already holds, and answers fixed
+questions through a strict schema: is it on the beat (with the words from the item that prove it), is it a known
+story, a new step in one or a new event, what happened to whom, and which of six tiers it belongs in. It writes one
+clean English line per item. A copy of a headline that is already judged is counted as a source without asking again.
+Before a news story rings as BREAKING, Claude Sonnet answers the same questions once more; it rings only if both agree.
+Sonnet also edits each digest: it folds stories that are one event and writes the summary. If an AI call fails, items
+wait for the next run instead of being shown unfiltered; after 3 failed runs the rule-based filter is used. The digest
+says when it is failing.
+
 
 ### Old articles
 
@@ -74,12 +80,15 @@ A verdict that fails either test is thrown away and the item is judged again.
 
 ### One event, one story
 
-Every item is named by the AI with the same few words for the same event. A later report of an event already
-stored is merged into that story (more sources, same score) instead of becoming a new line. A real new step
-(charges after arrests, a ruling) becomes its own line marked 🔄. Items already handled are remembered in order
-of last sighting, so an item still sitting in a feed never comes back as new. Real stories are remembered for 14 days
-(`digest.memory_days`) and two headlines that say the same thing in other words are merged even when the AI named
-them differently.
+The radar keeps a ledger of stories for 45 days, with a record of everything it sent that nothing but age removes.
+For each new item a local finder proposes the earlier stories it may belong to and the AI decides: another report of a
+known story (counted as a source, never sent again), a new step in it, or a new event. The story it names must also look
+like the item, and a new step only counts when the fact it brings is new: a new kind of act (arrest, then charges, then a
+verdict), a changed number, or the first official word. FairGambling's own articles are read from the site's sitemap and
+are known stories too, so a late re-report of something already published is not news. A story is pushed to the phone
+once; a new step in it at most once in six hours. Each digest lists a story once, under "New since the last digest";
+new steps come under "Developing", and the morning digest repeats the strongest titles of the last day.
+
 
 ### Slack
 
@@ -157,9 +166,16 @@ Optional secrets:
 
 ## How stories are ranked
 
-The AI never invents a number. For each story it answers fixed questions (what happened, who is involved, how big, new or repeat), and the score comes from a fixed table, so the same kind of story always gets the same score. In the digest every story is judged twice, a third answer settles any disagreement, and once a story is shown its score stays the same in every later digest. Run "radar" by hand with **selftest** ticked to check it: it scores the latest 40 stories twice and reports how often the answers match (92% identical in the last test).
+The AI never invents a number. It picks a tier from written anchors (95 stop and write, 85 write today, 70 strong lead,
+55 worth a look, 40 background, 20 noise) and code applies caps the AI cannot lift: news with no gambling in the item
+itself (an exchange hack, a token collapse) stops at 60, land-based and local stories at 75, another report of a known
+story at 25, opinion and explainers at 45, press releases and small sponsorships at 40, routine wallet transfers at 30,
+events more than a week old at 30. One score is used everywhere: for BREAKING (85), for leads (70) and in the digest (45).
 
-AI spend is tracked from the API's own token counts and shown in every digest footer. Past the monthly budget (`ai.monthly_budget_usd`, default $15) only big-name stories are judged; past 1.3 times the budget the AI pauses until the 1st.
+AI spend is tracked from the API's own token counts, per day and per month, and shown in every digest footer. Past the
+monthly budget (`ai.monthly_budget_usd`, default $15) only big-name stories are judged; past 1.3 times the budget the AI
+pauses until the 1st.
+
 
 ## Connect your Telegram bot
 

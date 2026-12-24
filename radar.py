@@ -4649,7 +4649,7 @@ def led_prune(state, t, days=45):
         age = t - parse_iso(r["last"])
         if r.get("fg") or age <= dt.timedelta(days=3) or ((r["told"] or r["score"] >= 40) and age <= dt.timedelta(days=days)):
             keep.append(r)
-    state["ledger"] = keep[-12000:]
+    state["ledger"] = keep[-8000:]
 
 
 def led_fg(state, found, t):
@@ -5933,7 +5933,7 @@ def digest_item(cfg, s, slugs, since=None, week=False, rank=None):
         tags.append("🚨")
     elif s.get("lead") and rank:
         tags.append("📡 sent as a lead")
-    if s.get("follows"):
+    if s.get("follows") or s.get("step"):
         tags.append("🔄 new step")
     origin = (s.get("dfacts") or {}).get("origin") or (s.get("facts") or {}).get("origin")
     if origin == "official_document":
@@ -6816,7 +6816,9 @@ def deliver(cfg, state, http, alerts, t, dry):
     elif state.get("trouble"):
         state["trouble"]["n"] = 0
     cost = ai_book_spend(cfg, state)
-    print(f"ai: {len(batch)} items in, run cost ${cost:.4f}, month ${ai_month_spend(state):.2f}")
+    print(f"ai: {len(batch)} items in, run cost ${cost:.4f}, month ${ai_month_spend(state):.2f}"
+          + (f", folded {sum(1 for it in batch if it.get('folded'))}" if any(it.get("folded") for it in batch) else "")
+          + ("".join(f", {k} {v}" for k, v in sorted(JUDGE_STATS.items())) if JUDGE_STATS else ""))
     for text, kind, silent in out:
         if dry:
             print(text + "\n")
