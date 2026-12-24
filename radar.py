@@ -5875,7 +5875,10 @@ def tg(http, method, **data):
         return None
     try:
         r = http.post(f"https://api.telegram.org/bot{tok}/{method}", data=data, timeout=15)
-        return r.json() if getattr(r, "status_code", 200) == 200 else None
+        code = getattr(r, "status_code", 200)
+        if code != 200 and method in ("getUpdates", "editMessageReplyMarkup"):
+            ERRORS[f"telegram_{method}/{code}"] = ERRORS.get(f"telegram_{method}/{code}", 0) + 1  # a tap that could not be read must show in the log
+        return r.json() if code == 200 else None
     except Exception as e:
         ERRORS[f"telegram/{type(e).__name__}"] = ERRORS.get(f"telegram/{type(e).__name__}", 0) + 1
         return None
@@ -6823,7 +6826,7 @@ def digest_item(cfg, s, slugs, since=None, week=False, rank=None):
     srcs = f"+{s['sources'] - 1} more source{'s' if s['sources'] > 2 else ''}" if s.get("sources", 1) > 1 and not s.get("also") else ""
     sub = " · ".join(x for x in [date, meta, srcs, more_note(s)] if x)
     arrow = f' <a href="{esc(link)}">↗</a>' if link else ""
-    w = s.get("why")
+    w = re.sub(r"</?[a-z][a-z0-9]*\s*/?>", "", s.get("why") or "", flags=re.I).strip()  # a stray tag in the AI's words is not shown
     why = f"\n      {esc(cut(w, 110))}" if w and sc is not None and sc >= 50 else ""
     note = own_note(cfg, s) if sc is not None and sc >= 50 else ""
     return (f"{num}{badge}{icon} <b>{esc(head)}</b>" + (" " + " ".join(tags) if tags else "")
