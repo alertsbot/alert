@@ -1,0 +1,4 @@
+# Stories the reader already knows. One per line:  date | what happened
+# Another report of one of these is counted as a source and never sent; only a real new step is.
+# FairGambling's own articles are read from the site by themselves and need no line here.
+2026-04-15 | The Curaçao Casino Files: about 40,000 leaked filings of Curaçao-licensed casinos (revenues, owners, affiliate and streamer payments of Stake, Shuffle, Rollbit and others), covered at length by FairGambling

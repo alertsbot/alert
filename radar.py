@@ -4875,6 +4875,32 @@ def led_fg(state, found, t):
         rec["slug"], rec["kind"], rec["told"] = slug, _, [[iso(when), "fg", 0]]
 
 
+KNOWN_FILE = "known_stories.txt"
+
+
+def led_known(state, base_dir, t):
+    """known_stories.txt: things the reader already knows, one per line as "date | what happened". They are
+    known stories like our own articles: another report of one is never sent."""
+    path = os.path.join(base_dir, KNOWN_FILE)
+    if not KNOWN_FILE or not os.path.exists(path):
+        return 0
+    have = {r.get("known") for r in state.get("ledger", []) if r.get("known")}
+    n = 0
+    for raw in open(path, encoding="utf-8"):
+        line = raw.strip()
+        if not line or line.startswith("#") or "|" not in line:
+            continue
+        day, what = (x.strip() for x in line.split("|", 1))
+        key = hashlib.sha1(what.encode()).hexdigest()[:10]
+        if key in have or not what:
+            continue
+        when = parse_iso(day + "T00:00:00Z") if re.match(r"\d{4}-\d\d-\d\d$", day) else t
+        rec = led_new(state, when, what, seed="known|" + what, fg=True)
+        rec["known"], rec["told"] = key, [[iso(when), "fg", 0]]
+        n += 1
+    return n
+
+
 def led_boot(state, t):
     """First run with a ledger: the stories already stored become its records, one per event as far as their
     old names tell, and those that were sent are marked as told."""
@@ -5904,7 +5930,7 @@ settled settlement extradite extradited jail jailed prison bankrupt bankruptcy i
 resigns resigned fired dismissed acquitted cleared dropped refund refunds repay repaid withdraws withdrawn""".split()}
 
 
-OWN_RE = re.compile(r"fair\s?gambling|cura[çc]ao casino files", re.I)
+OWN_RE = re.compile(r"fair\s?gambling|cura[çc]ao (casino )?(files|filings|leak|papers)|leaked cura[çc]ao|cura[çc]ao[- ]leak", re.I)
 
 
 def fg_mark(state, it):
@@ -6856,6 +6882,7 @@ def deliver(cfg, state, http, alerts, t, dry):
         it.pop("ai_pending", None)
     if ai_on():
         stage("ledger", led_boot, state, t)
+        stage("known", led_known, state, os.path.dirname(os.path.abspath(__file__)), t)
         stage("fg_index", fg_index, cfg, http, state, t)  # our own articles are stories the reader knows (cached 3h)
         stage("fg_pages", fg_describe, http, state, t)
         stage("prefold", prefold, state, batch, t)
@@ -6912,6 +6939,7 @@ def deliver(cfg, state, http, alerts, t, dry):
     new_ids = {id(x) for x in new_stories}
     ripe = [x for x in state.get("stories", []) if id(x) not in new_ids and x["first"] >= ripe_from and t - parse_iso(x["first"]) <= ripe_h
             and x["check"] in ("news", "outlets", "telegram", "forum", "x", "pages", "register")
+            and x.get("rubric") == RUBRIC  # never a story still carrying a score from older rules
             and not (x.get("lead") or x.get("instant") or x.get("shown")) and not x.get("old_article")]
 
     # instant alerts: breaking only, capped per day; the rest waits for the digest

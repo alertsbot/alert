@@ -10,6 +10,8 @@ import yaml  # noqa: E402
 
 import radar  # noqa: E402
 
+radar.KNOWN_FILE = ""  # the repo's own list of known stories is not part of these tests
+
 T = dt.datetime(2026, 12, 23, 12, 0, tzinfo=dt.timezone.utc)
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CFG = yaml.safe_load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config.yaml")))
@@ -1234,3 +1236,32 @@ def test_our_articles_are_described_to_the_judge():
     assert "387.7M" in rec["desc"] and "387.7M" in radar.known_line(rec, T) and "published by us" in radar.known_line(rec, T)
     assert radar.fg_describe(FakeHttp({}), state, T) == 0     # read once
     assert radar.led_finder(state).candidates("Curacao leak shows Stake paid $387.7m to affiliates", floor=0.05)[0][0] == rec["id"]
+
+
+def test_a_story_scored_by_older_rules_is_never_sent_late(monkeypatch, capsys):
+    """24 Dec 2026, an hour after the new judge went live: two stories still carrying scores from the old table
+    (79 and 75) were sent as leads by the rule that looks again at recent unsent stories."""
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    monkeypatch.setenv("RADAR_FORCE_DIGEST", "0")
+    monkeypatch.setattr(radar, "DEADLINE", [radar.time.time() + 600])
+    mk = lambda key, rubric: story(key, f"[en-US] Lawyer says his client knew nothing of the gambling website {key[-1]} - Outlet (23 Dec 2026) https://o.example/{key[-1]}",
+                                   T, ai_keep="update", ai_score=79, line=f"Lawyer says his client knew nothing of the gambling website {key[-1]}", rubric=rubric,
+                                   pub_checked="2026-12-23T10:00:00Z", facts={"novelty": "follow_up"})
+    state = {"digest_slot": radar.digest_due(CFG, {}, T), "ripe_from": radar.iso(T - dt.timedelta(hours=1)), "ledger_v": 1, "once_v": 1,
+             "stories": [mk("n:a", "5"), mk("n:b", radar.RUBRIC)]}
+    radar.deliver(CFG, state, FakeHttp({"api.anthropic.com": fake_ai({}), "fairgambling.com": Resp("", 404)}), [], T + dt.timedelta(minutes=5), True)
+    out = capsys.readouterr().out
+    assert "website b" in out and "website a" not in out
+
+
+def test_known_stories_file_and_the_leak_by_any_name(tmp_path, monkeypatch):
+    (tmp_path / "known_stories.txt").write_text("# note\n2026-04-15 | The Curaçao Casino Files: 40,000 leaked filings\n", encoding="utf-8")
+    state = {}
+    monkeypatch.setattr(radar, "KNOWN_FILE", "known_stories.txt")
+    assert radar.led_known(state, str(tmp_path), T) == 1 and radar.led_known(state, str(tmp_path), T) == 0
+    rec = state["ledger"][0]
+    assert rec["fg"] and "published by us 15 Apr" in radar.known_line(rec, T)
+    for head in ("Leaked Curaçao filings show Shuffle paid streamers $40M", "Curacao leak: what Rollbit earned", "Stake numbers in the Curaçao Casino Files"):
+        it = {"check": "news", "key": "n:1", "ai_score": 75, "ai_keep": "update", "urgent": False, "text": f"[en-US] {head} - Outlet (24 Dec 2026) https://o.example/x"}
+        radar.apply_caps(CFG, [it], state)
+        assert it["ai_score"] == 30 and it["fg_dup"], head
