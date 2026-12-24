@@ -723,6 +723,26 @@ def test_chain_keeps_its_place_when_a_node_fails_half_way():
     assert "bsc" not in state.get("chain_step", {})
 
 
+def test_chain_node_that_is_busy_is_asked_again(monkeypatch):
+    monkeypatch.setattr(radar.time, "sleep", lambda s: None)
+    head, n = 1_000_000, [0]
+
+    def node(url, body):
+        if body["method"] == "eth_blockNumber":
+            return {"result": hex(head)}
+        if body["method"] == "eth_getLogs":
+            n[0] += 1
+            if n[0] % 3 == 1:
+                return Resp("", 429)
+            if n[0] % 3 == 2:
+                return Resp("<html>busy</html>", 200)
+            return {"result": []}
+        return {"result": "0x0"}
+    state = {"chainwatch": {"bsc": head - 3000}}
+    radar.check_chains(chain_cfg(), state, FakeHttp({"bsc-rpc.publicnode.com": node}), T)
+    assert state["chainwatch"]["bsc"] == head - radar.CHAIN_LAG["bsc"] and "fail" not in state["health"]["chain:bsc"]
+
+
 def test_chain_reads_on_next_cycle_when_time_runs_out():
     head = 1_000_000
 

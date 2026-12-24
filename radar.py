@@ -1854,8 +1854,19 @@ CHAIN_WINDOW = {"eth": 9500, "bsc": 9500, "optimism": 9500}
 
 def rpc(http, chain, method, params, logs=False):
     url = RPC_LOGS.get(chain, RPC[chain]) if method == "eth_getLogs" or logs else RPC[chain]
-    r = http.post(url, json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, timeout=12)
-    j = r.json()
+    j = None
+    for wait in (1.5, 3.0, 0):
+        r = http.post(url, json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, timeout=12)
+        try:
+            j = r.json() if r.status_code not in (429, 502, 503) else None
+        except ValueError:
+            j = None  # a busy node answers with an empty or HTML page
+        if isinstance(j, dict):
+            break
+        if wait:
+            time.sleep(wait)  # asked too fast: a short pause, then the same request again
+    if not isinstance(j, dict):
+        raise RuntimeError(f"{chain} {method}: rate limited")
     if "error" in j:
         raise RuntimeError(f"{chain} {method}: {j['error'].get('message', j['error'])}")
     return j["result"]
