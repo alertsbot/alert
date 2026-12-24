@@ -769,8 +769,9 @@ ai:
   batch_size: 25    # items per AI call (small batches never get cut off)
   judge_minor: auto         # items the keyword filter calls off-beat are read by the AI too while the month's spending is on
                             # course to stay under 80% of the budget (false = never, true = always). It finds what the filter misses.
-  minor_per_run: 25
-  monthly_budget_usd: 15    # past this: only big names are judged. Past 1.3x: the AI pauses until next month
+  minor_per_run: 12
+  always_on: 16             # the strongest told stories of the last 3 days shown to the judge with every batch, whatever the finder proposes
+  monthly_budget_usd: 20    # past this: only big names are judged. Past 1.3x: the AI pauses until next month
   price_in: 0.10            # USD per million tokens, Claude Haiku 5.5 (platform.claude.com/docs pricing)
   price_out: 0.50
   price_cache_read: 0.01

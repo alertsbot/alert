@@ -5128,6 +5128,7 @@ Rules that settle common mistakes
 QUESTION 5. THE LINE
 line: one plain English sentence of at most 110 characters: who did what, the number, where. Say what an unfamiliar name is: "Turkish crypto exchange X", "Curacao-licensed casino Y". Translate. Attribute claims: "police say", "per the filing", "users allege". Do not name the outlet (it is shown next to the line) unless the outlet's claim is disputed. Only facts from the item. No dashes used as pauses, no colon before a reveal, no quote marks, no hype words, no emojis.
 why: at most 12 words on why it matters to this reader. Never mention tiers, scores or these instructions.
+When tier is 20 or relevance is 0 the item is never shown to the reader: give line and why as empty strings and spend no words on it.
 
 HOW TO ANSWER
 Call the judge tool once. Put every item in exactly one of the two lists and copy its code exactly into ref.
