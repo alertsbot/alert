@@ -1990,6 +1990,36 @@ CHAIN_STEP = {"etherlink": 500}  # blocks per log request where the node allows 
 CHAIN_LAG = {"eth": 2, "polygon": 8, "bsc": 40, "arbitrum": 60, "base": 8, "optimism": 8, "etherlink": 8}
 
 
+# Roughly how many blocks each chain makes in five minutes (measured from a GitHub server, Dec 2026).
+CHAIN_5MIN = {"eth": 25, "polygon": 220, "bsc": 670, "arbitrum": 1040, "base": 1500, "optimism": 150, "etherlink": 230}
+
+
+def balance_at(http, chain, token, holder, block, head):
+    """Token balance of `holder` right after `block`. A transfer read hours late must be measured against
+    the balance of that moment: against today's balance every old payout looks like 100% of it. Free nodes
+    forget old balances, so for a recent block the current balance stands in; for an old one this raises."""
+    call = {"to": token, "data": "0x70a08231" + pad(holder)[2:]}
+    try:
+        return int(rpc(http, chain, "eth_call", [call, hex(block)]), 16)
+    except Exception:
+        if head - block > 2 * CHAIN_5MIN.get(chain, 300):
+            raise
+        return int(rpc(http, chain, "eth_call", [call, "latest"]), 16)
+
+
+def funded_then_paid(http, chain, token, holder, block, head, step):
+    """True when the money leaving `holder` had only just been put there: in the two hours before `block`
+    it received at least 80% of what it sent. That is a pass-through contract doing its job (a treasury
+    tops it up, it pays out in chunks until it is empty again), not a drain."""
+    span = min(24 * CHAIN_5MIN.get(chain, 300), 9000 - max(0, head - block))
+    if span <= 0:
+        return False
+    frm = block - span
+    came = sum(int(l["data"], 16) for l in scan_logs(http, chain, frm, block, token, [TOPIC["Transfer"], None, pad(holder)], step))
+    left = sum(int(l["data"], 16) for l in scan_logs(http, chain, frm, block, token, [TOPIC["Transfer"], pad(holder)], step))
+    return left > 0 and came >= 0.8 * left
+
+
 def chain_step(state, chain, t):
     """Blocks per log request for this chain. A size lowered after a node complained is tried at full size
     again a day later, so one bad hour never slows a chain for good."""
@@ -2033,7 +2063,7 @@ def check_chains(cfg, state, http, t, budget=None, base_dir="."):
     day = f"{t:%Y-%m-%d}"
     stats = {}
 
-    def span(chain, frm, to, step, undo):
+    def span(chain, frm, to, step, undo, head):
         """Everything in blocks frm..to of one chain: (alerts, moves, deposits). Raises when the node fails."""
         nonlocal ethp
         out, mv, dep = [], [], {}
@@ -2067,7 +2097,7 @@ def check_chains(cfg, state, http, t, budget=None, base_dir="."):
                         pass
                 # how much of the wallet's balance left in one go (hacks empty wallets; withdrawals don't)
                 try:
-                    bal = int(rpc(http, chain, "eth_call", [{"to": l["address"], "data": "0x70a08231" + pad(src)[2:]}, "latest"]), 16) / 10 ** dec * px
+                    bal = balance_at(http, chain, l["address"], src, int(l["blockNumber"], 16), head) / 10 ** dec * px
                     share = usd / (usd + bal) if usd + bal else 0
                     if share >= ccfg.get("share_urgent", 0.4):
                         extra += f" [{share:.0%} OF ITS BALANCE]"
@@ -2124,14 +2154,21 @@ def check_chains(cfg, state, http, t, budget=None, base_dir="."):
             ctoks = list({x.lower() for x in c.get("tokens", [])} | set(MAJOR.get(chain, {})))
             for l in scan_logs(http, chain, frm, to, ctoks, [TOPIC["Transfer"], pad(a)], step):
                 amt = int(l["data"], 16)
+                blk = int(l["blockNumber"], 16)
                 try:
-                    bal = int(rpc(http, chain, "eth_call", [{"to": l["address"], "data": "0x70a08231" + pad(a)[2:]}, "latest"]), 16)
+                    bal = balance_at(http, chain, l["address"], a, blk, head)
                 except Exception:
-                    continue
+                    continue  # read too late to know what the contract held at that moment
                 share = amt / (amt + bal) if amt + bal else 0
                 if share >= c.get("drain_share", 0.5) and amt > 0:
+                    try:
+                        if funded_then_paid(http, chain, l["address"], a, blk, head, step):
+                            continue  # topped up and paid out again: what this contract is for
+                    except Exception:
+                        pass
                     sym = MAJOR.get(chain, {}).get(l["address"].lower(), (l["address"][:10],))[0]
-                    out.append(Alert(HIGH, "chain", f"drain:{l['transactionHash']}:{l['logIndex']}",
+                    # one alert per contract and day, however many transfers the money leaves in
+                    out.append(Alert(HIGH, "chain", f"drain:{chain}:{a}:{day}",
                         f"CONTRACT DRAINED: {c['name']} sent {share:.0%} of its {sym} balance to {unpad(l['topics'][2])} "
                         f"on {chain}. {EXPLORER[chain]}/tx/{l['transactionHash']}"))
         return out, mv, dep
@@ -2169,7 +2206,7 @@ def check_chains(cfg, state, http, t, budget=None, base_dir="."):
             e = min(to, b + step - 1)
             undo = {}
             try:
-                got, mv, dep = span(chain, b, e, step, undo)
+                got, mv, dep = span(chain, b, e, step, undo, head)
             except Exception as ex:
                 for hk, was in undo.items():  # a half-read span is read again: nothing of it is kept
                     if was is None:
@@ -2209,6 +2246,8 @@ def check_chains(cfg, state, http, t, budget=None, base_dir="."):
     with ThreadPoolExecutor(len(chains) or 1) as ex:
         for got in ex.map(lambda c: (one(c), stats.__setitem__(c, stats[c]()) if c in stats else None)[0], chains):
             alerts += got
+    seen = set()
+    alerts = [a for a in alerts if not (a.key in seen or seen.add(a.key))]  # e.g. one drain alert per contract and day
     if stats:  # chain names, counts and seconds only
         print("chain watch: " + ", ".join(
             f"{c} {n} spans {sec:.0f}s" + (f" {left} blocks left" if left > 0 else "") + (f" {RPC_WAITS[c]} waits" if RPC_WAITS.get(c) else "")

@@ -743,6 +743,77 @@ def test_chain_node_that_is_busy_is_asked_again(monkeypatch):
     assert state["chainwatch"]["bsc"] == head - radar.CHAIN_LAG["bsc"] and "fail" not in state["health"]["chain:bsc"]
 
 
+def ledger_node(head, events, keep_state=10 ** 9):
+    """A chain node over a list of (block, from, to, amount) transfers of one token."""
+    def node(url, body):
+        m, p = body["method"], body["params"]
+        if m == "eth_blockNumber":
+            return {"result": hex(head)}
+        if m == "eth_getLogs":
+            f, to, tp = int(p[0]["fromBlock"], 16), int(p[0]["toBlock"], 16), p[0]["topics"]
+            out = []
+            for i, (b, src, dst, amt) in enumerate(events):
+                if not f <= b <= to or len(tp) < 2:
+                    continue
+                want_src = tp[1] if isinstance(tp[1], list) or tp[1] is None else [tp[1]]
+                want_dst = tp[2] if len(tp) > 2 else None
+                want_dst = want_dst if isinstance(want_dst, list) or want_dst is None else [want_dst]
+                if (want_src is None or radar.pad(src) in want_src) and (want_dst is None or radar.pad(dst) in want_dst):
+                    out.append({"address": TOK, "data": hex(amt), "blockNumber": hex(b), "transactionHash": f"0x{i:064x}", "logIndex": "0x0",
+                                "topics": [radar.TOPIC["Transfer"], radar.pad(src), radar.pad(dst)]})
+            return {"result": out}
+        if m == "eth_call":
+            who = "0x" + p[0]["data"][-40:]
+            at = head if p[1] == "latest" else int(p[1], 16)
+            if head - at > keep_state:
+                return {"error": {"message": "missing trie node"}}
+            return {"result": hex(sum(a for b, s_, d_, a in events if b <= at and d_ == who) - sum(a for b, s_, d_, a in events if b <= at and s_ == who))}
+        return {"result": "0x0"}
+    return node
+
+
+TOK = "0x" + "70" * 20
+BANK, SAFE, POOL = "0x" + "ba" * 20, "0x" + "5a" * 20, "0x" + "c0" * 20
+BOTS = ["0x" + f"b{i}" * 20 for i in (1, 2, 3)]
+
+
+def drain_alerts(head, events, start, **kw):
+    cfg = dict(CFG, wallets=[], wallets_csv="none.csv", contracts=[{"name": "Test bank", "chain": "etherlink", "address": BANK, "tokens": [TOK]}])
+    state = {"chainwatch": {"etherlink": start}}
+    host = radar.RPC["etherlink"].split("//")[1].split("/")[0]
+    got = radar.check_chains(cfg, state, FakeHttp({host: ledger_node(head, events, **kw)}), T)
+    return [a for a in got if a.key.startswith("drain:")], state
+
+
+def test_contract_topped_up_and_paid_out_is_not_a_drain():
+    """24 Dec 2026: a treasury sent a bank contract $550,000 and it paid it out in four chunks to its
+    usual three wallets, as it had done five times that month. It rang twice as a hack."""
+    head = 1_000_000
+    cycle = [(head - 700, SAFE, BANK, 550_000), (head - 699, BANK, BOTS[0], 150_075), (head - 630, BANK, BOTS[1], 150_075),
+             (head - 560, BANK, BOTS[2], 150_075), (head - 490, BANK, BOTS[0], 99_775)]
+    got, state = drain_alerts(head, cycle, head - 900)
+    assert got == [] and state["chainwatch"]["etherlink"] == head - radar.CHAIN_LAG["etherlink"]
+
+
+def test_contract_really_drained_rings_once():
+    head = 1_000_000
+    # the pool filled up over weeks; then everything leaves in three transfers within minutes
+    drained = [(head - 400_000, POOL, BANK, 900_000), (head - 300, BANK, BOTS[0], 400_000), (head - 290, BANK, BOTS[0], 300_000),
+               (head - 280, BANK, BOTS[1], 200_000)]
+    got, _ = drain_alerts(head, drained, head - 900)
+    assert len(got) == 1 and "CONTRACT DRAINED" in got[0].text and got[0].level == radar.HIGH
+
+
+def test_old_payout_is_not_measured_against_todays_balance():
+    head = 1_000_000
+    # read hours late: the contract paid out a third of what it held, and is empty today for other reasons
+    late = [(head - 400_000, POOL, BANK, 900_000), (head - 15_000, BANK, BOTS[0], 300_000), (head - 14_000, BANK, SAFE, 600_000)]
+    got, _ = drain_alerts(head, late, head - 16_000, keep_state=128)
+    assert got == [], "the node has forgotten the balance of that moment: no guess"
+    got, _ = drain_alerts(head, late[:2], head - 16_000)
+    assert got == [], "a third of the balance is a payout, whatever the contract holds today"
+
+
 def test_chain_reads_on_next_cycle_when_time_runs_out():
     head = 1_000_000
 
