@@ -7142,10 +7142,12 @@ EDITOR_SYSTEM = """You edit a news digest for one reader: a journalist at an ind
 You get NEW stories since the last digest, each with an id, its score (0 to 100, higher matters more), what happened, the event key and its sources, and DEVELOPING: new steps in stories the reader already knows.
 Do two things with the edit tool.
 fold: pairs of NEW stories that are one event told twice (the same actor, the same act, the same numbers and day; one case seen from two outlets or in two headlines). Give the id to keep (the clearer, fuller line) and the id to fold into it. Two raids in two cities, two states suing one company, or a case and a later step in it are different: do not fold them. When in doubt, do not fold.
-summary: at most 3 sentences and 70 words, in plain professional English. The most important development first, then what else is worth a look. Follow the scores. Use only the facts given, attribute allegations, never say what the reader could do with a story. No hype, no dashes used as pauses, no colon before a reveal, no lists, no headline fragments. If nothing stands out, say so in one sentence."""
+summary: at most 3 sentences and 70 words, in plain professional English. The most important development first, then what else is worth a look. Follow the scores; among stories with the same score, lead with the one that matters most to this reader. Use only the facts given, attribute allegations, never say what the reader could do with a story. No hype, no dashes used as pauses, no colon before a reveal, no lists, no headline fragments. If nothing stands out, say so in one sentence.
+named: the id of every story the summary mentions (n3, d1), the most important first. The reader is shown each of them in the list under the summary, so name every one and no other."""
 EDITOR_TOOL = {"name": "edit", "description": "The edit of this digest.", "input_schema": {
     "type": "object", "required": ["summary", "fold"],
     "properties": {"summary": {"type": "string"},
+                   "named": {"type": "array", "items": {"type": "string"}},
                    "fold": {"type": "array", "items": {"type": "object", "required": ["keep", "fold"],
                                                        "properties": {"keep": {"type": "string"}, "fold": {"type": "string"}}}}}}}
 
@@ -7169,7 +7171,7 @@ def ai_editor(cfg, http, new, steps):
     user = ("NEW\n" + ("\n".join(row(i, s, "n") for i, s in enumerate(new, 1)) or "(none)")
             + "\n\nDEVELOPING\n" + ("\n".join(row(i, s, "d") for i, s in enumerate(steps, 1)) or "(none)"))
     try:
-        d = ai_call_tool(http, key, acfg, EDITOR_SYSTEM, user, EDITOR_TOOL, max_tokens=6000, lists=("fold",), model=big_model(cfg))
+        d = ai_call_tool(http, key, acfg, EDITOR_SYSTEM, user, EDITOR_TOOL, max_tokens=6000, lists=("fold", "named"), model=big_model(cfg))
     except Exception as e:
         log(f"aieditor/{type(e).__name__}{getattr(getattr(e, 'response', None), 'status_code', '')}: {str(e)[:60] if isinstance(e, ValueError) else ''}")
         return {}
@@ -7189,7 +7191,12 @@ def ai_editor(cfg, http, new, steps):
             continue
         if k != f and 0 < k <= len(new) and 0 < f <= len(new):
             folds.append((k - 1, f - 1))
-    return {"summary": txt, "fold": folds}
+    named = []
+    for x in d.get("named") or []:
+        m = re.fullmatch(r"\s*([nd])\s*(\d+)\s*", str(x).lower())
+        if m and 0 < int(m.group(2)) <= len(new if m.group(1) == "n" else steps) and (m.group(1), int(m.group(2)) - 1) not in named:
+            named.append((m.group(1), int(m.group(2)) - 1))
+    return {"summary": txt, "fold": folds, "named": named}
 
 
 def may_push(state, s, t):
@@ -7297,8 +7304,9 @@ def format_digest(cfg, state, http, t):
         new.append(s)
     new = fold_brands(cfg, sorted(merge_same_wallet(new), key=lambda s: -rank(s)), per_brand)
     pool = new[:dcfg.get("rank_pool", 30)]
-    edit = stage("editor", ai_editor, cfg, http, pool, steps[:8]) or {}
-    gone = set()
+    step_pool = steps[:8]
+    edit = stage("editor", ai_editor, cfg, http, pool, step_pool) or {}
+    gone, into = set(), {}
     for k, f in edit.get("fold", []):
         keep_s, fold_s = pool[k], pool[f]
         if id(fold_s) in gone or id(keep_s) in gone or keep_s["check"] in HARD_CHECKS or fold_s["check"] in HARD_CHECKS:
@@ -7306,29 +7314,49 @@ def format_digest(cfg, state, http, t):
         if rank(fold_s) > rank(keep_s):
             keep_s, fold_s = fold_s, keep_s  # the entry is the higher-scored of the two, whichever line the editor liked
         gone.add(id(fold_s))
+        into[id(fold_s)] = keep_s
         src = src_of(fold_s["text"])
         if src and src not in keep_s.setdefault("also", []) and src != src_of(keep_s["text"]):
             keep_s["also"].append(src)
         marks.append((fold_s, True))
     recent = [s for s in new if id(s) not in gone]
     n48, n7 = dcfg.get("max_recent", 8), dcfg.get("max_steps", 5)
+    # What the summary names is in the list under it. Many stories share a score, the list holds eight of
+    # them, and the summary used to lead with one of the others: the reader could not find it.
+    pin = {}
+    for kind, i in edit.get("named") or []:
+        s = pool[i] if kind == "n" else step_pool[i]
+        s = into.get(id(s), s)
+        pin.setdefault(id(s), len(pin))
+    recent.sort(key=lambda s: (-rank(s), pin.get(id(s), len(pin))))
+    steps.sort(key=lambda s: (-rank(s), pin.get(id(s), len(pin))))
     # a register that changes many small licences on one day is one or two lines, not a page of them
     reg_n, reg_more, slim = 0, 0, []
     for s in recent:
-        if s["check"] == "register" and not known_site(cfg, s["text"]):
+        if s["check"] == "register" and not known_site(cfg, s["text"]) and id(s) not in pin:
             reg_n += 1
             if reg_n > dcfg.get("max_register_lines", 2):
                 reg_more += 1
                 continue
         slim.append(s)
     recent = slim
+    low = [s for s in recent[n48:] if id(s) in pin]  # named in the summary and scored under the eighth line: listed after it
+    recent = recent[:n48] + low + [s for s in recent[n48:] if id(s) not in pin]
+    n48 += len(low)
+    low = [s for s in steps[n7:] if id(s) in pin]
+    steps[:] = steps[:n7] + low + [s for s in steps[n7:] if id(s) not in pin]
+    n7 += len(low)
     week = steps  # the name the footer below still uses: the steps listed under "Developing"
     for s in recent[:n48] + week[:n7]:
         marks.append((s, True))
     if week[:n7]:
         for s in week[:n7]:
             s["follows"] = True
-    summary = edit.get("summary") or (ai_digest_summary(cfg, http, recent, week) if (recent or week) and "summary" not in edit else "")
+    if edit.get("summary") and not pin and (len(recent) > n48 or len(week) > n7):
+        # the editor named nothing and more stories exist than the list holds: its summary may lead with one
+        # that is not listed, so the summary is written again from the listed stories alone
+        edit = {k: v for k, v in edit.items() if k != "summary"}
+    summary = edit.get("summary") or (ai_digest_summary(cfg, http, recent[:n48], week[:n7]) if (recent or week) and "summary" not in edit else "")
     if not (recent or week):
         summary = "Quiet window: nothing new cleared the bar."
 

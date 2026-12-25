@@ -425,3 +425,58 @@ def test_a_quick_noise_verdict_does_not_silence_a_seizure_banner():
     state = {"ledger": [], "stories": []}
     assert radar.judge_apply(CFG, state, it, {"ref": "r1", "verdict": "noise", "story": ""}, "quick", set(), {}, radar.led_finder(state), T)
     assert radar.instant_worthy(CFG, dict(it, first=radar.iso(T)))
+
+
+# ---------------------------------------------------------------- the summary's story is in the list under it
+TIED = ["Port Alba police arrest 12 over an illegal lottery ring", "Norland parliament passes a tax on slot halls",
+        "Court in Vesta fines bookmaker Quillbet for unpaid duty", "Harbor City casino resort sold to a hotel group",
+        "Regulator of Tarn suspends the licence of Mapleplay", "Senate of Oridia delays the sports betting bill",
+        "Customs in Belmar seize 300 gaming machines", "Tax office of Corvia audits poker club chain Aceroom",
+        "Minister in Dalen proposes a ban on betting adverts", "Bank of Estrel blocks card payments to offshore casinos",
+        "Prosecutors in Farrow charge a bingo hall owner with fraud", "Lawmakers in Galt vote on a casino zone near the border",
+        "Zephyr Island police dismantle 29 gambling sites Brand12", "Union in Hale strikes at three racetracks"]
+
+
+def _tied(n):
+    state = {"once_v": 1, "stories": [], "ledger": []}
+    for i, head in enumerate(TIED[:n]):
+        state["stories"].append(stored(f"n:t{i}", head, T - dt.timedelta(minutes=10 * (n - i)), ai_score=55, line=head,
+                                       facts={"novelty": "new", "story": ""}))
+    return state, TIED[:n]
+
+
+def test_story_named_in_the_summary_is_listed(monkeypatch):
+    """25 Dec, 20:02: the summary led with a police case that was not among the eight lines under it. Twenty-two
+    stories shared one score, the list held the eight found first, and the editor wrote about one of the others."""
+    state, heads = _tied(14)
+    seen = {}
+
+    def editor(cfg, http, new, steps):
+        seen["rows"] = [s["text"] for s in new]
+        i = next(k for k, s in enumerate(new) if "Brand12" in s["text"])
+        return {"summary": "Regulator 12 fined Brand12.", "fold": [], "named": [("n", i)]}
+    monkeypatch.setattr(radar, "ai_editor", editor)
+    monkeypatch.setattr(radar, "ai_digest_summary", lambda *a, **k: "", raising=False)
+    monkeypatch.setattr(radar, "fg_index", lambda cfg, http, state, t: [])
+    text = radar.format_digest(CFG, state, None, T)
+    new = text.split("NEW SINCE THE LAST DIGEST")[1]
+    assert "Brand12" in new, "what the summary names is listed"
+    assert new.index("Brand12") < new.index("Port Alba"), "and among equal scores it comes first"
+    assert new.count("/100") == 8, "the list is no longer for it"
+
+
+def test_summary_that_names_nothing_is_written_from_the_list(monkeypatch):
+    """An editor's answer without the named ids cannot be checked against the list: with more stories than lines,
+    the summary is written again from the listed stories alone."""
+    state, heads = _tied(14)
+    got = {}
+
+    def second(cfg, http, top, week):
+        got["n"] = len(top)
+        return "From the list."
+    monkeypatch.setattr(radar, "ai_editor", lambda *a, **k: {"summary": "About some unlisted story.", "fold": [], "named": []})
+    monkeypatch.setattr(radar, "ai_digest_summary", second, raising=False)
+    monkeypatch.setattr(radar, "fg_index", lambda cfg, http, state, t: [])
+    text = radar.format_digest(CFG, state, None, T)
+    assert "From the list." in text and "unlisted" not in text
+    assert got["n"] == 8
