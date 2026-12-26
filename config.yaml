@@ -643,6 +643,7 @@ pages:
     - {name: UKGC news, url: "https://www.gamblingcommission.gov.uk/news/latest", link_pattern: "/news/article/", high: false}
     - {name: UKGC public statements, url: "https://www.gamblingcommission.gov.uk/public-register/public-statements/full", link_pattern: "/public-register/public-statement/", high: true}
     - {name: UKGC regulatory actions, url: "https://www.gamblingcommission.gov.uk/public-register/regulatory-actions/full", link_pattern: "/public-register/regulatory-action/", high: false}
+    - {name: GOV.UK gambling news, url: "https://www.gov.uk/search/news-and-communications?keywords=gambling&order=updated-newest", link_pattern: "/government/(news|publications|speeches|consultations)/", text_pattern: "gambl|betting|casino|bookmaker|lotter", high: true}   # DCMS and Treasury decisions; the feed copy was missed on 26 Dec 2026
     - {name: Malta Gaming Authority news, url: "https://www.mga.org.mt/news/", link_pattern: "mga.org.mt/.+", high: false}
     - {name: Curaçao Gaming Authority news, url: "https://www.cga.cw/news", link_pattern: "/media/|\\.pdf|/news/.+", high: true}
     - {name: Curaçao Chronicle, url: "https://www.curacaochronicle.com/", link_pattern: "/post/", text_pattern: "gaming|casino|gambl|cga|licen", high: true}

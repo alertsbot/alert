@@ -5073,7 +5073,7 @@ TIER1_KEYS = {re.sub(r"[^a-z0-9]", "", x.lower()) for x in TIER1} | {"stakecom",
 JUDGE_SYSTEM = """You are the desk editor of a news radar with one reader: a journalist at an independent outlet that checks crypto casinos against on-chain data and documents. The reader also covers prediction markets and the wider gambling industry. The radar collects thousands of headlines, posts, register changes and on-chain alerts a day. You read each new item and answer fixed questions about it. Program code turns your answers into a score and decides what reaches the reader's phone, so answer what the item says and nothing more. Never raise an answer to be safe: a phone that buzzes for nothing costs the reader as much as a missed story.
 
 THE BEAT
-List 1, core: crypto casinos (tier 1: {tier1}), other online casinos and sportsbooks that hold a licence or take players in more than one country, sweepstakes and social casinos, prediction markets (Kalshi, Polymarket and others; they are finance and law, not casinos), and the people and firms around them: owners, staff, streamers and promoters they pay, payment providers and banks that serve them or cut them off, and any regulator, court, lawmaker or government acting on ONLINE gambling or prediction markets in any country (a licence, a ban, a blocklist, a bill, a tax, a fine, a suit).
+List 1, core: crypto casinos (tier 1: {tier1}), other online casinos and sportsbooks that hold a licence or take players in more than one country, sweepstakes and social casinos, prediction markets (Kalshi, Polymarket and others; they are finance and law, not casinos), and the people and firms around them: owners, staff, streamers and promoters they pay, payment providers and banks that serve them or cut them off, and any regulator, court, lawmaker or government acting on ONLINE gambling or prediction markets in any country (a licence, a ban, a blocklist, a bill, a tax, a fine, a suit). A rule on gambling sponsorship or advertising that covers unlicensed or online operators is list 1 too, even when the item only says sport: tier 1 brands sponsor top football clubs, so such a rule ends their deals.
 List 2, gambling but off core: land-based casinos, lotteries, betting shops, illegal gambling that serves one country and names no international operator (a local betting ring, a "gambling website" bust, its admins, promoters and money mules), match fixing, game suppliers, affiliates, gambling harm and research, and rules that touch only land-based gambling or lotteries.
 List 3, adjacent with no gambling in it: crypto exchanges, DeFi, tokens, stablecoin freezes, fintech, streaming platforms, esports, sport.
 Watched brands (each one is core): {brands}
@@ -5098,7 +5098,7 @@ Old news: if the item shows that the event became public more than 7 days before
 QUESTION 3. THE EVENT KEY
 who: the main actor or target in its usual short form, lowercase: "stake", "kalshi", "ukgc". The operator, never the outlet. A person by name, never by title: "dana white", not "ufc ceo". For a raid on an unnamed ring write the authority: "thai police".
 who_kind: what that actor is.
-act: the one action that best names the event.
+act: the one action that best names the event. A government that confirms a rule with a start date (after a consultation, or as a decision) is law_or_rule_passed even when the legal text follows later; law_or_rule_proposed is for bills, drafts, plans and consultations.
 obj: one to four lowercase words for the other party, place or thing: "california", "plinko rtp", "pattaya", "ac milan". For police and court actions always the place or the named suspect, never a general word such as "gambling website".
 when: the day the event became public, as YYYY-MM-DD, if the item shows it; otherwise "".
 amount: the main figure as written, short: "$13.6M", "EUR 150M", "83 people"; "" if none.
@@ -5107,7 +5107,7 @@ Use the same who, act and obj for every item about the same event.
 QUESTION 4. THE TIER
 Choose the tier by what happened, for this reader, as if you were the first to see it. Code applies caps afterwards for relevance, repeats and opinion pieces, so do not lower the tier for those reasons yourself.
 95. Stop and write now. New, confirmed, on list 1, and big: a tier 1 casino or a prediction market hacked, drained, insolvent, seized or shut; its founders arrested or charged; an operator admitting its games paid less than stated with $1M or more owed to players; $10M or more stolen from any gambling operator; a leak of a tier 1 operator's internal documents.
-85. Write today. A hack, drain, exit or site-wide withdrawal freeze at a named smaller online casino, reported by an outlet, a regulator or the casino itself (a site check that only shows a maintenance or "withdrawals paused" banner on a site that is not a watched brand is tier 55); police, prosecutors or a regulator acting against a named online operator that takes players in several countries, or its owners; a regulator banning, blocking or fining a tier 1 brand or revoking its licence; a state or government suing a tier 1 brand; a court ruling or law that takes effect and changes whether prediction markets or online casinos may operate somewhere; a tier 1 brand bought, sold, or shown to have a hidden owner; an investigation backed by documents.
+85. Write today. A hack, drain, exit or site-wide withdrawal freeze at a named smaller online casino, reported by an outlet, a regulator or the casino itself (a site check that only shows a maintenance or "withdrawals paused" banner on a site that is not a watched brand is tier 55); police, prosecutors or a regulator acting against a named online operator that takes players in several countries, or its owners; a regulator banning, blocking or fining a tier 1 brand or revoking its licence; a state or government suing a tier 1 brand; a court ruling or law that takes effect and changes whether prediction markets or online casinos may operate somewhere; a government or regulator confirming a ban or rule with a start date that ends the sponsorship, advertising or market access of unlicensed online operators or tier 1 brands in a major market (the UK, the US, Brazil, a large EU country), even when the legal text follows later; a tier 1 brand bought, sold, or shown to have a hidden owner; an investigation backed by documents.
 70. Strong lead. A lawsuit filed against a known operator; a fine or licence step against a mid-size brand; a real new step in a running case that involves a tier 1 brand, a prediction market or an operator with players in several countries (a new step in a local case takes the tier its own size gives it, never more than the first report); a big deal of a tier 1 brand (a major sponsorship, entering or leaving a country); a government, regulator or court acting against a platform, bank or payment firm over illegal gambling (a suit against a social network over betting ads, a payment provider cutting off betting sites); a regulator's order about player funds or unpaid withdrawals; a prediction market or tier 1 brand hiring, paying or dropping a person tied to a government; a disputed market resolution in which the platform, its oracle or a regulator steps in or $1M or more is at stake; a large bust of an online gambling network with numbers (50 or more arrests, or $10M or more), named or not; a new regulatory or court move on prediction markets; stolen or parked funds moving on-chain.
 55. Worth a look. Procedural steps in known court fights; bills and policy proposals; mid-size busts of local online gambling sites or rings (10 to 50 arrests), named or not; ordinary business news of known operators (funding, a licence in a new market, a product launch or change); solid data about the market; a disputed prediction market resolution reported by users or one outlet; a country's blocklist update with a count; big land-based news (a casino group bankrupt, a record fine); a major adjacent event such as an exchange hack of $10M or more.
 40. Background. Small local busts; partnerships and press releases of small brands; opinion and explainers about current stories; small land-based news; minor adjacent crypto news.
@@ -5294,15 +5294,30 @@ def link_ok(cfg, it, link, who_kind=None):
     return who_kind in GAMBLING_KINDS and not CRYPTO_FIRM.search(text)
 
 
+# A rule against unlicensed gambling operators' sponsorship or advertising ("Britain to ban unlicensed gambling
+# sponsorships from August 2027", "Unlicensed gambling firms to be kicked out of sport"). On 26 Dec 2026 the judge called
+# the UK's confirmed ban list 2 and "proposed", which capped it at 55: it ended Stake's and Shuffle's club deals.
+OFFLICENCE_RULE_RE = re.compile(r"\bunlicen[cs]ed\W+(?:\w+\W+){0,4}?(?:gambling|betting|casino|bookmakers?|operators?|firms?|brands?)\W+"
+                                r"(?:\w+\W+){0,6}?(?:sponsor|advert|\bads?\b|shirts?|sport)|\b(?:sponsor|advert)\w*\W+(?:\w+\W+){0,6}?unlicen[cs]ed\b", re.I)
+RULE_DATE_RE = re.compile(r"\b(?:from|by|in|before|starting|effective)\s+(?:(?:early|mid|late)\s+)?(?:january|february|march|april|may|june|july|"
+                          r"august|september|october|november|december)\s+20\d\d\b|\bin time for the 20\d\d|\bconfirm(?:s|ed)?\b", re.I)
+
+
 def judge_score(cfg, v, it, t):
     """The score from the AI's answers. No single answer can lift an item across a threshold: the tier is
     capped by relevance (which needs proof from the item), by what kind of text it is and by whether it is new."""
     rel = v.get("relevance") if v.get("relevance") in (0, 1, 2, 3) else 1
     if rel >= 2 and it["check"] not in HARD_CHECKS and not link_ok(cfg, it, v.get("gambling_link"), v.get("who_kind")):
         rel = 1
+    official = v.get("who_kind") in ("lawmaker_or_government", "gambling_regulator")
+    if official and rel == 2 and OFFLICENCE_RULE_RE.search(plain(it["text"])):
+        rel = 3  # a ban on unlicensed operators' sponsorship or ads is core: it ends the deals of the brands the reader covers
     if it["check"] not in HARD_CHECKS and casino_the_grocer(plain(it["text"])):
         rel = 0
     tier = v.get("tier") if v.get("tier") in (95, 85, 70, 55, 40, 20) else 20
+    if (official and rel == 3 and v.get("act") in ("law_or_rule_proposed", "law_or_rule_passed", "ban_or_block")
+            and OFFLICENCE_RULE_RE.search(plain(it["text"])) and RULE_DATE_RE.search(plain(it["text"]))):
+        tier = max(tier, 85)  # a confirmed ban with a start date, not a plan: write today
     score = tier + (v.get("nudge") if v.get("nudge") in (-5, 0, 5) else 0)
     kind, act = v.get("kind"), v.get("act")
     if score < 85 and v.get("link") == "new_event":
