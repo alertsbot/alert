@@ -13,7 +13,7 @@ languages, and messages you on Telegram. Runs every 5 minutes on GitHub for free
   are added to it as extra sources. A story that only becomes ready later (its date is confirmed a few minutes
   after it was found, or a proper outlet picks up what a small site had first) is sent then, for up to 6 hours
   (`digest.ripe_hours`). Switch off with `digest.lead_min_score: 0`.
-- **🛰 Digest** at 08:00, 12:00, 16:00 and 20:00 (Madrid):
+- **🛰 Digest** at 00:00, 04:00, 08:00, 12:00, 16:00 and 20:00 (Madrid):
   1. a 2 to 3 sentence AI summary of what matters,
   2. **LAST 48 HOURS**: up to 8 stories, ranked, one line each with its date, source, "+N more sources", 🆕 if new since
      the last digest, 🚨 if it was breaking, ✅ on FG if FairGambling already covered it, 📄 primary source (a filing,

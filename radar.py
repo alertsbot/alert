@@ -7384,7 +7384,7 @@ def format_digest(cfg, state, http, t):
     if week:
         blocks.append("━━━━━━━━━━━━━━━━━━\n🔄 <b>DEVELOPING</b>\n<i>New steps in stories you already have.</i>\n\n"
                       + "\n\n".join(digest_item(cfg, s, slugs, rank=i) for i, s in enumerate(week[:n7], 1)))
-    if lt.hour < 11:
+    if 6 <= lt.hour < 11:
         # once a day, in the morning: the strongest stories of the last day by title, for a reader who missed a digest
         listed = {id(x.get("_orig", x)) for x in recent[:n48] + week[:n7]}
         board = sorted([s for s in uniq if s.get("shown") and id(s) not in listed and not s.get("step") and rank(s) >= 70

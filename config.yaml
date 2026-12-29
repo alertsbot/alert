@@ -31,7 +31,7 @@ telegram:
 #    from earlier in the week that are still developing, and one footer line of counts for the routine stuff
 #    (small sites down, wallet moves, freezes, filtered items) plus any warning (AI or data feed broken).
 digest:
-  hours: [8, 12, 16, 20]     # local time (telegram.timezone)
+  hours: [0, 4, 8, 12, 16, 20]     # local time (telegram.timezone)
   silent: false
   new_hours: 24              # a story is listed in the first digest after it was found, if found within this many hours
   step_min_score: 55         # a new step in a known story needs this score to be listed under "Developing"
